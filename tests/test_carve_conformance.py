@@ -408,3 +408,19 @@ def test_adjacent_lists_stay_two_lists(ordered: bool) -> None:
     tag = "<ol>" if ordered else "<ul>"
     assert html.count(tag) == 2, html
     assert html.count("<hr>") == 2, html
+
+
+@pytest.mark.parametrize("value", [":: term", "::  term", "---yaml", "--- yaml", "---toml", "---x"])
+@pytest.mark.parametrize("container", ["paragraph", "bullet", "quote", "admonition"])
+def test_a_term_or_typed_metadata_opener_stays_text(container: str, value: str) -> None:
+    """`:: term` opened a description list and `---yaml` a typed metadata block."""
+    blocks = [{"type": "paragraph", "content": [_text("Before.")]}]
+    if container == "paragraph":
+        blocks.append({"type": "paragraph", "content": [_text(value)]})
+    else:
+        blocks.append(_containers([_text(value)])[container])
+    source = to_carve(Document.from_json({"version": 1, "blocks": blocks}))
+    tree = carve.parse(source)["tree"]
+    assert value in carve.to_html(source), source
+    assert "<dl" not in carve.to_html(source), source
+    assert [node["type"] for node in tree["children"]].count("frontmatter") == 0, source

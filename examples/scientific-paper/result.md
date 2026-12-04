@@ -14,7 +14,7 @@ We estimate the response from noisy observations. The objective combines fit and
 
 ## Results
 
-The optimum improved accuracy by 12.4%.^[Values are means over five seeded runs.]
+The optimum improved accuracy by 12.4%.[^1]
 
 | Condition | Accuracy | Samples |
 | --- | --- | --- |
@@ -22,3 +22,5 @@ The optimum improved accuracy by 12.4%.^[Values are means over five seeded runs.
 | Adaptive | 93.6% | 240 |
 
 Accuracy over five seeded runs
+
+[^1]: Values are means over five seeded runs.

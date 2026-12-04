@@ -10,6 +10,7 @@
 
 ### Fixes
 
+- Converted PDF text now uses canonical Carve 0.2 escaping, so `--carve-command` accepts ordinary formulas and bracketed footnote marks; inferred heading levels also keep a continuous outline.
 - A page boundary is written as a `***` break with the `{.page-break}` attribute instead of an empty `::: page-break` div, so it survives conversion to other formats (#61).
 - Extracted text that starts a line with `:: term` or `---yaml` stays text; before, it became a description list or a metadata block (#64).
 

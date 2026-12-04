@@ -53,7 +53,7 @@ def test_escapes_document_text_and_variable_code_fences() -> None:
         ],
     }
     source = to_carve(Document.from_json(raw))
-    assert r"literal \* \/ \_ \~ \[ 13.7% \%% note" in source
+    assert r"literal \* \/ _ \~ [ 13.7% \%% note" in source
     assert "````txt\ncontains ``` inside\n````" in source
 
 

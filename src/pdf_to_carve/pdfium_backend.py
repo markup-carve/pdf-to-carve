@@ -945,6 +945,7 @@ def extract_text_pdf(
             if re.fullmatch(r"#page-\d+", run.get("url", ""))
         }
         anchored_pages: set[int] = set()
+        last_heading_level = 0
         ordered = re.compile(r"^(\d+)[.)]\s*(.+)$")
         for page_index, rows in enumerate(all_rows):
             if page_index:
@@ -1037,6 +1038,8 @@ def extract_text_pdf(
                 item = row[0]
                 level = heading_levels.get(round(item["size"], 1))
                 if level is not None:
+                    level = min(level, last_heading_level + 1)
+                    last_heading_level = level
                     heading = {
                         "type": "heading",
                         "level": level,

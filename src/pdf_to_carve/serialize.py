@@ -8,14 +8,21 @@ from urllib.parse import quote
 
 from .model import HUMAN_CORRECTED_WARNING, Block, Document, Inline
 
-_SPECIAL = re.compile(r"([\\/*_~=\[\]{}<>`#])")
+_SPECIAL = re.compile(r"([\\/*~{}<>`#])")
+_LINK_BRACKET = re.compile(r"\[(?=[^\]\n]+\](?:\(|\[))")
+_REF_BRACKET = re.compile(r"(?<=\])\[(?=[^\]\n]+\])")
 _BLOCK_START = re.compile(r"^(?:[-+>:] |:: |\||:::)")
 _ORDERED_BLOCK_START = re.compile(r"^([A-Za-z0-9]+)([.)]) ")
 _URL_SAFE = "/:#?&=@[]!$'*+,;%-._~"
 
 
 def _escape(text: str) -> str:
+    # In 0.2, bare `_` and `=` are text. Brackets need protection only when
+    # they can start a link or footnote; escaping every bracket is noncanonical.
     escaped = _SPECIAL.sub(r"\\\1", text).replace("\r", "").replace("\n", " ")
+    escaped = _LINK_BRACKET.sub(r"\\[", escaped)
+    escaped = _REF_BRACKET.sub(r"\\[", escaped)
+    escaped = escaped.replace("^[", r"^\[").replace("[^", r"\[^")
     return escaped.replace("%%", r"\%%")
 
 

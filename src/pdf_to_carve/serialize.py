@@ -9,7 +9,7 @@ from urllib.parse import quote
 from .model import HUMAN_CORRECTED_WARNING, Block, Document, Inline
 
 _SPECIAL = re.compile(r"([\\/*_~=\[\]{}<>`#])")
-_BLOCK_START = re.compile(r"^(?:[-+>:] |\||:::)")
+_BLOCK_START = re.compile(r"^(?:[-+>:] |:: |\||:::)")
 _ORDERED_BLOCK_START = re.compile(r"^([A-Za-z0-9]+)([.)]) ")
 _URL_SAFE = "/:#?&=@[]!$'*+,;%-._~"
 
@@ -51,8 +51,10 @@ def _escape_block_start(text: str) -> str:
     """
     if text == "+":
         return "\\+"
-    if re.fullmatch(r"-{3,}", text):
-        return text.replace("-", "\\-")
+    # `---yaml` and `--- x` open a typed metadata block, so any leading run counts.
+    dashes = re.match(r"-{3,}", text)
+    if dashes:
+        return dashes.group().replace("-", "\\-") + text[dashes.end() :]
     if _BLOCK_START.match(text) or text == ":::":
         return f"\\{text}"
     return _ORDERED_BLOCK_START.sub(r"\1\\\2 ", text, count=1)

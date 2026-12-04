@@ -6,7 +6,7 @@ title: "Carve document"
 
 This document checks whether a PDF extractor can recover ordinary Markdown structure without relying on complex Carve features.
 
-Text can be **bold**, *italic*, or ***bold and italic***. It can also contain a [visible link](https://example.com/docs).
+Text can be **bold**, *italic*, or **<em>bold and italic</em>**. It can also contain a [visible link](https://example.com/docs).
 
 The extended formatting line contains <u>underlined text</u>, <mark>highlighted text</mark>, superscript<sup>note</sup>, and subscript<sub>index</sub>.
 

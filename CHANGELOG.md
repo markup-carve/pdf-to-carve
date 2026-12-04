@@ -2,7 +2,7 @@
 
 ## Unreleased
 
-## 0.2.0 - 2026-11-27
+## 0.2.0 - 2026-12-04
 
 ### Breaking
 
@@ -13,9 +13,7 @@
 - A page boundary is written as a `***` break with the `{.page-break}` attribute instead of an empty `::: page-break` div, so it survives conversion to other formats (#61).
 - Extracted text that starts a line with `:: term` or `---yaml` stays text; before, it became a description list or a metadata block (#64).
 
-### Fixes
-
-- A page boundary is written as a `***` break with the `{.page-break}` attribute instead of an empty `::: page-break` div, so it survives conversion to other formats (#61).
+**Full Changelog**: https://github.com/markup-carve/pdf-to-carve/compare/v0.1.10...v0.2.0
 
 ## 0.1.10 - 2026-11-12
 

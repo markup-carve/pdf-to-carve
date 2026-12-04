@@ -32,10 +32,8 @@ Generated `.crv` files target the **Carve 0.2 specification**, in the
 canonical spelling `carve fmt` writes for the constructs the converter
 produces: `=` headings, a bare `---` frontmatter opener, braced underline,
 strike and highlight, and a substitution written as a deletion followed by an
-insertion (`{-old-}{+new+}`). The semantic round-trip tests use the unreleased
-Python binding of the 0.2 engine, carve-py `main`, pinned by commit in the
-`dev` extra and built from source, so `uv sync --extra dev` needs Rust 1.89
-or newer until a 0.2 binding is published.
+insertion (`{-old-}{+new+}`). The semantic round-trip tests use the
+published `carve-lang` 0.2.0 Python binding from the `dev` extra.
 
 The writer is checked against that binding. See Carve's
 [versioning policy](https://github.com/markup-carve/carve/blob/main/VERSIONING.md)

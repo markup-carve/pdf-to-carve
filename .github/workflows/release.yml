@@ -1,7 +1,7 @@
 name: Release
 
 on:
-  # A release is STARTED here. The `tag` job below creates the tag after the
+  # A release is STARTED here. The approved `publish` job below creates the tag after the
   # gates and after the approval, so starting a release no longer means pushing
   # a tag by hand. Dispatched at an existing tag with no version it re-runs that
   # one instead, which a tag push cannot do: recreating a tag under the same
@@ -182,13 +182,3 @@ jobs:
           # Read it back: exit status does not tell you whether the tag survived.
           gh api "repos/$GITHUB_REPOSITORY/releases/$id" \
             --jq '"draft=\(.draft) tag=\(.tag_name)"'
-
-  # THE TAG IS CREATED HERE, after a human approves, so a release can be started
-  # without a tag existing - which is the whole point: creating the tag by hand
-  # was the maintainer's step.
-  # It needs every gate job, so whoever approves is looking at a green
-  # gate rather than at nothing.
-  #
-  # Dispatched at an existing tag, the step finds it on the remote and creates
-  # nothing. The publish runs in THIS run rather than on the new tag, because a
-  # ref created with github.token triggers no workflow.

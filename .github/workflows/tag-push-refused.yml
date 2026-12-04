@@ -1,6 +1,6 @@
 name: Tag push refused
 
-# Releases start by dispatching release.yml. Its tag job creates the tag after
+# Releases start by dispatching release.yml. Its approved publish job creates the tag after
 # the approval, with the workflow token, which triggers no workflow - so this
 # only ever fires for a tag pushed by hand, before anyone approved it.
 on:

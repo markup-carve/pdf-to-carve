@@ -1,6 +1,6 @@
 """Generated source must satisfy the published Carve 0.2 validator."""
 
-import sys
+import subprocess
 from pathlib import Path
 from unittest.mock import patch
 
@@ -17,19 +17,20 @@ PDFS = sorted((ROOT / "examples").glob("*/input.pdf")) + sorted(
 )
 
 
-@pytest.fixture(scope="session")
-def validator(tmp_path_factory: pytest.TempPathFactory) -> str:
-    """Exercise --carve-command against the installed 0.2 binding in CI."""
-    path = tmp_path_factory.mktemp("carve-cli") / "carve"
-    path.write_text(
-        f"#!{sys.executable}\n"
-        "import pathlib, sys, carve\n"
-        "source = pathlib.Path(sys.argv[-1]).read_text()\n"
-        "result = carve.fmt(source) if sys.argv[1] == 'fmt' else carve.lint(source)\n"
-        "sys.exit(bool(result['diagnostics'] or (sys.argv[1] == 'fmt' "
-        "and result['source'] != source)))\n"
-    )
-    path.chmod(0o755)
+@pytest.fixture
+def validator(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> str:
+    """Exercise --carve-command with the installed 0.2 binding on every OS."""
+    path = tmp_path / "carve"
+
+    def run(args: list[str], **_kwargs: object) -> subprocess.CompletedProcess[str]:
+        source = Path(args[-1]).read_text(encoding="utf-8")
+        result = carve.fmt(source) if args[1] == "fmt" else carve.lint(source)
+        failed = bool(result["diagnostics"])
+        if args[1] == "fmt":
+            failed |= result["source"] != source
+        return subprocess.CompletedProcess(args, int(failed), "", "")
+
+    monkeypatch.setattr("pdf_to_carve.pipeline.subprocess.run", run)
     return str(path)
 
 
@@ -87,4 +88,34 @@ def test_varied_extracted_text_is_canonical_and_preserved(text: str, validator: 
     result = convert_document(document, carve_command=validator)
     assert result.diagnostics == ()
     assert carve.fmt(result.source)["source"] == result.source
+    assert carve.to_plain_text(result.source).strip() == text
+
+
+@pytest.mark.parametrize(
+    "parts",
+    (
+        ("= x",),
+        ("== equal",),
+        ("[label]", "(url)"),
+        ("^", "[1]"),
+        ("[^1](url)",),
+        ("[label](",),
+        ("x][y]",),
+    ),
+)
+def test_contextual_escapes_keep_literal_text(parts: tuple[str, ...], validator: str) -> None:
+    text = "".join(parts)
+    document = Document.from_json(
+        {
+            "version": 1,
+            "blocks": [
+                {
+                    "type": "paragraph",
+                    "content": [{"type": "text", "text": part} for part in parts],
+                }
+            ],
+        }
+    )
+    result = convert_document(document, carve_command=validator)
+    assert result.diagnostics == ()
     assert carve.to_plain_text(result.source).strip() == text

@@ -8,9 +8,11 @@ from urllib.parse import quote
 
 from .model import HUMAN_CORRECTED_WARNING, Block, Document, Inline
 
-_SPECIAL = re.compile(r"([\\/*~{}<>`#])")
-_LINK_BRACKET = re.compile(r"\[(?=[^\]\n]+\](?:\(|\[))")
-_REF_BRACKET = re.compile(r"(?<=\])\[(?=[^\]\n]+\])")
+_PUNCTUATION = re.compile(r"[\\/*~{}<>`#\[]")
+_LINK = re.compile(r"\[[^\]\n]+\]\([^\n)]*\)")
+_REFERENCE = re.compile(r"\[[^\]\n]+\]\[[^\]\n]+\]")
+_INLINE_NOTE = re.compile(r"\^\[[^\]\n]+\]")
+_NOTE_REFERENCE = re.compile(r"\[\^[^\]\n]+\]")
 _BLOCK_START = re.compile(r"^(?:[-+>:] |:: |\||:::)")
 _ORDERED_BLOCK_START = re.compile(r"^([A-Za-z0-9]+)([.)]) ")
 _URL_SAFE = "/:#?&=@[]!$'*+,;%-._~"
@@ -18,12 +20,39 @@ _URL_SAFE = "/:#?&=@[]!$'*+,;%-._~"
 
 def _escape(text: str) -> str:
     # In 0.2, bare `_` and `=` are text. Brackets need protection only when
-    # they can start a link or footnote; escaping every bracket is noncanonical.
-    escaped = _SPECIAL.sub(r"\\\1", text).replace("\r", "").replace("\n", " ")
-    escaped = _LINK_BRACKET.sub(r"\\[", escaped)
-    escaped = _REF_BRACKET.sub(r"\\[", escaped)
-    escaped = escaped.replace("^[", r"^\[").replace("[^", r"\[^")
+    # they form complete link, reference, or footnote syntax. Record positions
+    # first so an overlapping footnote/link opener is escaped only once.
+    text = text.replace("\r", "").replace("\n", " ")
+    brackets = {match.start() for match in _LINK.finditer(text)}
+    for match in _REFERENCE.finditer(text):
+        brackets.add(match.start())
+        brackets.add(text.index("[", match.start() + 1, match.end()))
+    brackets.update(match.start() + 1 for match in _INLINE_NOTE.finditer(text))
+    brackets.update(match.start() for match in _NOTE_REFERENCE.finditer(text))
+    escaped = _PUNCTUATION.sub(
+        lambda match: (
+            match.group()
+            if match.group() == "[" and match.start() not in brackets
+            else "\\" + match.group()
+        ),
+        text,
+    )
     return escaped.replace("%%", r"\%%")
+
+
+def _merge_text_nodes(nodes: tuple[Inline, ...]) -> tuple[Inline, ...]:
+    merged: list[Inline] = []
+    for node in nodes:
+        if (
+            node.type == "text"
+            and merged
+            and merged[-1].type == "text"
+            and not (merged[-1].text.endswith("%") and node.text.startswith("%"))
+        ):
+            merged[-1] = Inline("text", text=merged[-1].text + node.text)
+        else:
+            merged.append(node)
+    return tuple(merged)
 
 
 def _escape_alt(text: str) -> str:
@@ -62,6 +91,8 @@ def _escape_block_start(text: str) -> str:
     dashes = re.match(r"-{3,}", text)
     if dashes:
         return dashes.group().replace("-", "\\-") + text[dashes.end() :]
+    if re.match(r"^=+ ", text):
+        return f"\\{text}"
     if _BLOCK_START.match(text) or text == ":::":
         return f"\\{text}"
     return _ORDERED_BLOCK_START.sub(r"\1\\\2 ", text, count=1)
@@ -70,6 +101,7 @@ def _escape_block_start(text: str) -> str:
 def _inline(
     nodes: tuple[Inline, ...], *, table: bool = False, active_marks: frozenset[str] = frozenset()
 ) -> str:
+    nodes = _merge_text_nodes(nodes)
     out = []
     previous_text_ends_percent = False
     for index, node in enumerate(nodes):

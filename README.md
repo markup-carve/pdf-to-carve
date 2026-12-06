@@ -21,7 +21,3 @@ pdf-to-carve document.pdf -o document.crv
 - [Documentation index](docs/README.md)
 - [Contributing and development](docs/development.md)
 - [Privacy and security](docs/privacy-security.md)
-
-## License
-
-[MIT](LICENSE).

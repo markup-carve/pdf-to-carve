@@ -27,7 +27,7 @@ classifiers = [
 dependencies = ["pypdfium2>=5.0,<6", "Pillow>=12.3,<13; python_version < '3.11'", "Pillow>=13,<14; python_version >= '3.11'"]
 
 [project.optional-dependencies]
-dev = ["pytest>=8.3", "pytest-cov>=5", "ruff>=0.11", "jsonschema>=4.25,<5", "PyMuPDF>=1.24,<2", "carve-lang @ git+https://github.com/markup-carve/carve-py@4181de8aa037c9e653f23da75ea8b9b4a7f8e41b"]
+dev = ["pytest>=8.3", "pytest-cov>=5", "ruff>=0.11", "jsonschema>=4.25,<5", "PyMuPDF>=1.24,<2", "carve-lang==0.3.0"]
 pymupdf = ["PyMuPDF>=1.24,<2"]
 
 [project.scripts]
@@ -66,6 +66,3 @@ target-version = "py310"
 
 [tool.ruff.lint]
 select = ["E", "F", "I", "UP", "B", "SIM", "RUF"]
-
-[tool.hatch.metadata]
-allow-direct-references = true

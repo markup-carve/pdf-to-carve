@@ -18,7 +18,17 @@ wheels = [
 [[package]]
 name = "carve-lang"
 version = "0.3.0"
-source = { git = "https://github.com/markup-carve/carve-py?rev=4181de8aa037c9e653f23da75ea8b9b4a7f8e41b#4181de8aa037c9e653f23da75ea8b9b4a7f8e41b" }
+source = { registry = "https://pypi.org/simple" }
+sdist = { url = "https://files.pythonhosted.org/packages/49/68/22e68aeab9637c657c10f244acee67bc2c6ad7551329c27529f001a4e250/carve_lang-0.3.0.tar.gz", hash = "sha256:284359d30c2c0cb2faafe279f2ed810302a84851281d5dc3d341c71eee6e95ee", size = 35576, upload-time = "2026-12-12T15:00:22.578Z" }
+wheels = [
+    { url = "https://files.pythonhosted.org/packages/35/e1/c32ba501f77b4acc7b4e08f037ffb9b9dc82ef3a7ad4a3aab355164f6867/carve_lang-0.3.0-cp38-abi3-macosx_10_12_x86_64.whl", hash = "sha256:716098b7da43c6ac0754b1114c36c0a0d41639fd808a3d16b8fb76ecffe6736a", size = 9064752, upload-time = "2026-12-12T15:00:10.413Z" },
+    { url = "https://files.pythonhosted.org/packages/6a/ab/496a3ca245b5f6797715d23ef7a16d8ff9dd78bf746256d9177e5d22cc93/carve_lang-0.3.0-cp38-abi3-macosx_11_0_arm64.whl", hash = "sha256:cee9ee8997619c96c936ed42b0638e77bf2d84222d0dea4b62cec567bbf0dad0", size = 8544056, upload-time = "2026-12-12T15:00:12.163Z" },
+    { url = "https://files.pythonhosted.org/packages/b2/dd/b73e558db5970d9380f8235238499527b4a3c659f46730304853bea23a32/carve_lang-0.3.0-cp38-abi3-manylinux2014_aarch64.manylinux_2_17_aarch64.whl", hash = "sha256:c98689fa2e57e9d15154b11b4c77ab1d17e5f1f36194ed1e9fece4762982c861", size = 9383188, upload-time = "2026-12-12T15:00:14.222Z" },
+    { url = "https://files.pythonhosted.org/packages/7c/f7/66a6c1e86f8e7c2da5880756388b52139f05f9de8ab5a17b27aaeceb5b04/carve_lang-0.3.0-cp38-abi3-manylinux2014_x86_64.manylinux_2_17_x86_64.whl", hash = "sha256:6c05c0f859919cb4987f2f3dc017051c00cc3bafb3233f1f0b86ab73f2609074", size = 9451727, upload-time = "2026-12-12T15:00:16.066Z" },
+    { url = "https://files.pythonhosted.org/packages/37/42/56ee77440f2c28c14e9fe70e3798ca76888dd4ad4e7eea2d0b14446dd75e/carve_lang-0.3.0-cp38-abi3-musllinux_1_2_aarch64.whl", hash = "sha256:98bf3dcef0add9276da89785187c7ac4659aca29e559c99f76cef76bcc9f1697", size = 9553114, upload-time = "2026-12-12T15:00:17.801Z" },
+    { url = "https://files.pythonhosted.org/packages/08/07/50b7e49f8037615fdfb55748a958cd99f720f23a8481f2a3374947f8882b/carve_lang-0.3.0-cp38-abi3-musllinux_1_2_x86_64.whl", hash = "sha256:1f67a4cc78fe65cb3fd1864bc20c554e85255e6ad26b6d3d594d21632a4f288f", size = 9982121, upload-time = "2026-12-12T15:00:19.327Z" },
+    { url = "https://files.pythonhosted.org/packages/14/88/e962d7d74357fc93d0dda5d0809a2498980feb73ca3dc4438b68bb847b53/carve_lang-0.3.0-cp38-abi3-win_amd64.whl", hash = "sha256:1d83a99b33af12eb5c8d709b3586f5b9f522a2802f8ae8e016def0bc978cb2ed", size = 9439574, upload-time = "2026-12-12T15:00:21.123Z" },
+]
 
 [[package]]
 name = "colorama"
@@ -245,7 +255,7 @@ pymupdf = [
 
 [package.metadata]
 requires-dist = [
-    { name = "carve-lang", marker = "extra == 'dev'", git = "https://github.com/markup-carve/carve-py?rev=4181de8aa037c9e653f23da75ea8b9b4a7f8e41b" },
+    { name = "carve-lang", marker = "extra == 'dev'", specifier = "==0.3.0" },
     { name = "jsonschema", marker = "extra == 'dev'", specifier = ">=4.25,<5" },
     { name = "pillow", marker = "python_full_version < '3.11'", specifier = ">=12.3,<13" },
     { name = "pillow", marker = "python_full_version >= '3.11'", specifier = ">=13,<14" },

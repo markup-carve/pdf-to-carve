@@ -33,7 +33,7 @@ canonical spelling `carve fmt` writes for the constructs the converter
 produces: `=` headings, a bare `---` frontmatter opener, braced underline,
 strike and highlight, and a substitution written as a deletion followed by an
 insertion (`{-old-}{+new+}`). The semantic round-trip tests use the
-published `carve-lang` 0.2.0 Python binding from the `dev` extra.
+published `carve-lang` 0.3.0 Python binding (Carve 0.2.1) from the `dev` extra.
 
 The writer is checked against that binding. See Carve's
 [versioning policy](https://github.com/markup-carve/carve/blob/main/VERSIONING.md)

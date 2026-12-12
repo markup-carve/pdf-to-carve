@@ -5,12 +5,11 @@
 ## 0.2.1 - 2026-12-12
 
 PDF conversion is checked with the carve-lang 0.3.0 Python binding, which
-embeds Carve 0.2.1 and reads AST 3.0. The published binding will replace the
-exact release-cut development pin before publication.
+embeds Carve 0.2.1 and reads AST 3.0 (#70).
 
 ### Fixes
 
-- Converted Carve source passes the 0.2.1 engine validation suite.
+- Converted Carve source passes the 0.2.1 engine validation suite (#70).
 
 
 ## 0.2.0 - 2026-12-04

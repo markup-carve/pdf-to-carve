@@ -2,9 +2,15 @@
 
 ## Unreleased
 
+## 0.2.2 - 2026-12-14
+
+### Fixes
+
+- Requires carve-lang 0.2.1. carve-lang 0.3.0 was withdrawn from PyPI and republished as 0.2.1 with the same contents, so installs that asked for 0.3.0 could not resolve.
+
 ## 0.2.1 - 2026-12-12
 
-PDF conversion is checked with the carve-lang 0.3.0 Python binding, which
+PDF conversion is checked with the carve-lang 0.3.0 Python binding (republished as 0.2.1), which
 embeds Carve 0.2.1 and reads AST 3.0 (#70).
 
 ### Fixes

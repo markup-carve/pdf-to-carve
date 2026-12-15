@@ -1,5 +1,5 @@
 version = 1
-revision = 3
+revision = 5
 requires-python = ">=3.10"
 resolution-markers = [
     "python_full_version >= '3.11'",
@@ -17,17 +17,17 @@ wheels = [
 
 [[package]]
 name = "carve-lang"
-version = "0.2.1"
+version = "0.2.2"
 source = { registry = "https://pypi.org/simple" }
-sdist = { url = "https://files.pythonhosted.org/packages/87/42/61a2b22e2014a582dc44b46c8763c0dd8d3e485be6093dc58d7e30f83325/carve_lang-0.2.1.tar.gz", hash = "sha256:79bbeb75e0a94cd50db3a936e19a6afd4d03d15c58e49dc5824f2f40abafc74f", size = 35605, upload-time = "2026-12-14T02:36:16.19Z" }
+sdist = { url = "https://files.pythonhosted.org/packages/bd/5a/2db6c34f96ac323f6d031ee74dee65d8b062b268c8d5cef118f770d83dcf/carve_lang-0.2.2.tar.gz", hash = "sha256:2a5c5ae629756943f8e6c5a8716ecb4c58ff903e37b6b3f398e9f4ce0a794d6d", size = 35731, upload-time = "2026-12-15T03:34:27.331Z" }
 wheels = [
-    { url = "https://files.pythonhosted.org/packages/a0/4a/7a59c285439a9b9a8467e531c59447dfa0cda4a52a86d41618ec44df507e/carve_lang-0.2.1-cp38-abi3-macosx_10_12_x86_64.whl", hash = "sha256:af39af6e3c3fdbe34806fe89105d7094d739a0f34317e56c3d562cf7308a5312", size = 9064580, upload-time = "2026-12-14T02:36:02.285Z" },
-    { url = "https://files.pythonhosted.org/packages/d9/a6/52778a33877324401e90938937ca7341b64d1a9363ab517dad4b22bb1e48/carve_lang-0.2.1-cp38-abi3-macosx_11_0_arm64.whl", hash = "sha256:a48c0636fe3973a3fb0ec4ef7e21b3536b3631cbc8e1c76597d7dc3b6d5be0ee", size = 8543914, upload-time = "2026-12-14T02:36:04.084Z" },
-    { url = "https://files.pythonhosted.org/packages/7b/01/f20d7493e2aceccc50ad56c8e2eb683b5d13c2026d3534f4eb2818137d89/carve_lang-0.2.1-cp38-abi3-manylinux2014_aarch64.manylinux_2_17_aarch64.whl", hash = "sha256:9c6ebf7a33e191f0e758b32706327aaaf6466a9793bfa12d2e061e437b32f166", size = 9383814, upload-time = "2026-12-14T02:36:06.117Z" },
-    { url = "https://files.pythonhosted.org/packages/d9/5f/5d146181af6fdc3096e5917e280234cf900e62362efed627094cb87d5f40/carve_lang-0.2.1-cp38-abi3-manylinux2014_x86_64.manylinux_2_17_x86_64.whl", hash = "sha256:4f248e1aa8154964c3a145a2a2059a4334cdea4603c0a40f87bb8acaa37adb30", size = 9451602, upload-time = "2026-12-14T02:36:08.268Z" },
-    { url = "https://files.pythonhosted.org/packages/90/34/22541079704546c133afefdc1d28d7aff785bbed835761044ad27f2ba8aa/carve_lang-0.2.1-cp38-abi3-musllinux_1_2_aarch64.whl", hash = "sha256:754741801ecc25a6a5fe7e5d00dcef129193f63adeec2dd9725f07ba44331ef5", size = 9553817, upload-time = "2026-12-14T02:36:10.374Z" },
-    { url = "https://files.pythonhosted.org/packages/94/b8/879a77a517cb2f85612b8f994e9cec22cafa40a262706194a761f48db670/carve_lang-0.2.1-cp38-abi3-musllinux_1_2_x86_64.whl", hash = "sha256:c593f62ce4a9e0f350df26496a341f589a8261e0ae8c05c45c31f959eebe9d39", size = 9982038, upload-time = "2026-12-14T02:36:12.55Z" },
-    { url = "https://files.pythonhosted.org/packages/28/65/8a553dc746602c0b42e52d871c9b3909c11d9a994670d8ab60a3de2e2bab/carve_lang-0.2.1-cp38-abi3-win_amd64.whl", hash = "sha256:86859440b9b26aedf4c79dc9c2a32f6e540a222a10ed9b233c0158979ea029bd", size = 9439595, upload-time = "2026-12-14T02:36:14.547Z" },
+    { url = "https://files.pythonhosted.org/packages/9a/57/3cff0c1adb9eec0134b6c2d8a6b8782195cea06a9e0fedb981052192ffbe/carve_lang-0.2.2-cp38-abi3-macosx_10_12_x86_64.whl", hash = "sha256:c3202b1957c1fa74d8379741cf7fe66380bc01f5b2ddb5db794a12c545eaea78", size = 9339812, upload-time = "2026-12-15T03:34:14.353Z" },
+    { url = "https://files.pythonhosted.org/packages/1c/8b/0bae35f92b9da87c976221dba7b570986c30f6a52c8365c1d98f2c81b7e4/carve_lang-0.2.2-cp38-abi3-macosx_11_0_arm64.whl", hash = "sha256:5bbc39c696a89d579d3ed40a04f60d90a02f8c7e854e3856ee8a0db433bbab09", size = 8736643, upload-time = "2026-12-15T03:34:16.191Z" },
+    { url = "https://files.pythonhosted.org/packages/a3/c9/3a9c6e9022519de3cbe920305dac3017b574ae80001b6990903247393439/carve_lang-0.2.2-cp38-abi3-manylinux2014_aarch64.manylinux_2_17_aarch64.whl", hash = "sha256:40be8321e9e9d6ced04fed907cca936a9493da0734ecadb28dcd5e16b4e4bb06", size = 9601500, upload-time = "2026-12-15T03:34:17.821Z" },
+    { url = "https://files.pythonhosted.org/packages/74/e4/1d14c43d3800bafd5d8765c5c7a858d95fca985b25463e80cbd0599c8047/carve_lang-0.2.2-cp38-abi3-manylinux2014_x86_64.manylinux_2_17_x86_64.whl", hash = "sha256:acb5e08717d64ee946c51185de7d44c8d0fcf238324863e3a395305df87c6014", size = 9767219, upload-time = "2026-12-15T03:34:19.413Z" },
+    { url = "https://files.pythonhosted.org/packages/71/f6/f889a199e4a0280785bcc7261247d10d410fd4e9f7c01dc6797d5e6b10a6/carve_lang-0.2.2-cp38-abi3-musllinux_1_2_aarch64.whl", hash = "sha256:5791a0f97924c90e91022110f2135c42d651a142deb0bcf5de132144170b318d", size = 9783707, upload-time = "2026-12-15T03:34:21.493Z" },
+    { url = "https://files.pythonhosted.org/packages/33/3c/694e2054a0decab91f8f838de5199bad0ff55e53abb41a324e6533becad6/carve_lang-0.2.2-cp38-abi3-musllinux_1_2_x86_64.whl", hash = "sha256:8de8a4afea0d7c9d16f3a097799b63f1aaa326422b27656b46f4b308688f6dcc", size = 10292235, upload-time = "2026-12-15T03:34:23.58Z" },
+    { url = "https://files.pythonhosted.org/packages/f3/5d/7447e67f1dc3c63b5f0b604271a5897ededb775ec3cbd261b04d3a92881d/carve_lang-0.2.2-cp38-abi3-win_amd64.whl", hash = "sha256:042b5afa99e74bd5bc2ac4012eeebcd2052a6fd3014f84cbb13d3f3361fec560", size = 9761967, upload-time = "2026-12-15T03:34:25.722Z" },
 ]
 
 [[package]]
@@ -232,7 +232,7 @@ wheels = [
 
 [[package]]
 name = "pdf-to-carve"
-version = "0.2.2"
+version = "0.2.3"
 source = { editable = "." }
 dependencies = [
     { name = "pillow", version = "12.3.0", source = { registry = "https://pypi.org/simple" }, marker = "python_full_version < '3.11'" },
@@ -255,7 +255,7 @@ pymupdf = [
 
 [package.metadata]
 requires-dist = [
-    { name = "carve-lang", marker = "extra == 'dev'", specifier = "==0.2.1" },
+    { name = "carve-lang", marker = "extra == 'dev'", specifier = "==0.2.2" },
     { name = "jsonschema", marker = "extra == 'dev'", specifier = ">=4.25,<5" },
     { name = "pillow", marker = "python_full_version < '3.11'", specifier = ">=12.3,<13" },
     { name = "pillow", marker = "python_full_version >= '3.11'", specifier = ">=13,<14" },

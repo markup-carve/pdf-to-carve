@@ -148,8 +148,12 @@ The report escapes all document content and includes the generated source,
 validated JSON, provenance coverage, and warning count. See the
 [review workflow](../docs/review-workflow.md).
 
-For the strongest check, point to the official Carve CLI. The command returns
-exit status 2 if `carve fmt --check` or `carve lint` reports a problem:
+For the strongest check, point to the official Carve CLI. The converter passes
+its output through that CLI's `carve fmt` first and writes the result, then
+returns exit status 2 if `carve fmt --check` or `carve lint` reports a problem.
+Without a CLI, the writer escapes every character that could start markup
+(`\*literal\*`). Carve defines the minimal escape set by reparsing, so only
+the formatter can write it (`\*literal*`); the two spellings render the same.
 
 ```bash
 pdf-to-carve document.pdf -o document.crv --carve-command carve

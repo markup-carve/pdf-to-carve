@@ -1,0 +1,76 @@
+"""Strict validation returns the minimal escapes the official formatter writes."""
+
+import subprocess
+from pathlib import Path
+
+import carve
+import pytest
+
+from pdf_to_carve.model import Document
+from pdf_to_carve.pipeline import ConversionOptions, convert, convert_document
+
+ROOT = Path(__file__).parents[1]
+COMPARISON = ROOT / "docs/comparisons/php-pdfparser-v3.3.0"
+
+
+@pytest.fixture
+def cli(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> str:
+    """Model the carve CLI with the pinned binding: `fmt` prints, `--check` compares."""
+
+    def run(args: list[str], **_kwargs: object) -> subprocess.CompletedProcess[str]:
+        source = Path(args[-1]).read_text(encoding="utf-8")
+        if args[1] == "lint":
+            failed = bool(carve.lint(source)["diagnostics"])
+            return subprocess.CompletedProcess(args, int(failed), "", "")
+        result = carve.fmt(source)
+        if "--check" in args:
+            failed = bool(result["diagnostics"]) or result["source"] != source
+            return subprocess.CompletedProcess(args, int(failed), "", "")
+        return subprocess.CompletedProcess(args, 0, result["source"], "")
+
+    monkeypatch.setattr("pdf_to_carve.pipeline.subprocess.run", run)
+    return str(tmp_path / "carve")
+
+
+def _paragraph(text: str) -> Document:
+    block = {"type": "paragraph", "content": [{"type": "text", "text": text}]}
+    return Document.from_json({"version": 1, "blocks": [block]})
+
+
+def test_a_literal_emphasis_pair_passes_strict_validation(cli: str) -> None:
+    result = convert_document(_paragraph("*not emphasis*"), carve_command=cli)
+    assert result.diagnostics == ()
+    assert result.source == "\\*not emphasis*\n"
+
+
+@pytest.mark.parametrize(
+    "text",
+    (
+        "*not emphasis*, _not emphasis_, [not a link], 2 | 3, C:\\docs\\file, and a `backtick.",
+        "/not italic/ and ~not strike~ and {=not mark=}",
+        "see [x](y) then [n] and <https://example.com>",
+        "**bold?** #tag @user :smile: %%comment",
+    ),
+)
+def test_literal_markup_characters_keep_their_text(cli: str, text: str) -> None:
+    result = convert_document(_paragraph(text), carve_command=cli)
+    assert result.diagnostics == ()
+    assert carve.fmt(result.source)["source"] == result.source
+    plain = carve.to_plain_text(convert_document(_paragraph(text)).source)
+    assert carve.to_plain_text(result.source) == plain
+
+
+@pytest.mark.parametrize("mode", ("text", "auto"))
+def test_the_comparison_pdf_passes_strict_validation(cli: str, mode: str) -> None:
+    options = ConversionOptions(mode=mode, text_threshold=0, carve_command=cli)
+    result = convert(COMPARISON / "input.pdf", options)
+    assert result.diagnostics == ()
+    assert carve.fmt(result.source)["source"] == result.source
+
+
+def test_the_hybrid_capture_passes_strict_validation(cli: str) -> None:
+    from pdf_to_carve.pipeline import convert_json
+
+    result = convert_json(COMPARISON / "ours-hybrid/extraction.json", cli)
+    assert result.diagnostics == ()
+    assert carve.fmt(result.source)["source"] == result.source

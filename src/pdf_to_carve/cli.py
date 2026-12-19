@@ -46,7 +46,7 @@ def _parser() -> argparse.ArgumentParser:
     parser.add_argument("--base-url", default="https://api.openai.com/v1")
     parser.add_argument("--text-threshold", type=float, default=80.0)
     parser.add_argument("--retries", type=int, default=3, help="transient vision request attempts")
-    parser.add_argument("--carve-command", help="official carve CLI used for fmt/lint verification")
+    parser.add_argument("--carve-command", help="carve CLI that formats and verifies output")
     parser.add_argument("--dpi", type=int, default=180, help="vision raster DPI (72-400)")
     parser.add_argument("--max-pages", type=int, default=20, help="vision request safety limit")
     parser.add_argument("--cache-dir", type=Path, help="content-addressed response cache")

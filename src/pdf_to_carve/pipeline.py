@@ -228,17 +228,14 @@ def _canonical_source(source: str, command: str) -> str:
     executable = _executable(command)
     with tempfile.TemporaryDirectory(prefix="pdf-to-carve-fmt-") as directory:
         source_path = Path(directory) / "document.crv"
-        source_path.write_text(source, encoding="utf-8")
+        source_path.write_text(source, encoding="utf-8", newline="")
+        # Bytes, not text mode: universal newlines would turn a code block's `\r` into `\n`.
         formatted = subprocess.run(
-            [executable, "fmt", str(source_path)],
-            capture_output=True,
-            text=True,
-            encoding="utf-8",
-            check=False,
+            [executable, "fmt", str(source_path)], capture_output=True, check=False
         )
-    if formatted.returncode or not formatted.stdout.strip():
+    if formatted.returncode or not formatted.stdout:
         return source
-    return formatted.stdout
+    return formatted.stdout.decode("utf-8")
 
 
 def _checked(source: str, command: str) -> tuple[str, tuple[str, ...]]:

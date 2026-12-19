@@ -18,7 +18,7 @@ def cli(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> str:
     """Model the carve CLI with the pinned binding: `fmt` prints, `--check` compares."""
 
     def run(args: list[str], **_kwargs: object) -> subprocess.CompletedProcess[str]:
-        source = Path(args[-1]).read_text(encoding="utf-8")
+        source = Path(args[-1]).read_bytes().decode("utf-8")
         if args[1] == "lint":
             failed = bool(carve.lint(source)["diagnostics"])
             return subprocess.CompletedProcess(args, int(failed), "", "")
@@ -26,7 +26,7 @@ def cli(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> str:
         if "--check" in args:
             failed = bool(result["diagnostics"]) or result["source"] != source
             return subprocess.CompletedProcess(args, int(failed), "", "")
-        return subprocess.CompletedProcess(args, 0, result["source"], "")
+        return subprocess.CompletedProcess(args, 0, result["source"].encode("utf-8"), b"")
 
     monkeypatch.setattr("pdf_to_carve.pipeline.subprocess.run", run)
     return str(tmp_path / "carve")
@@ -74,3 +74,17 @@ def test_the_hybrid_capture_passes_strict_validation(cli: str) -> None:
     result = convert_json(COMPARISON / "ours-hybrid/extraction.json", cli)
     assert result.diagnostics == ()
     assert carve.fmt(result.source)["source"] == result.source
+
+
+def test_an_empty_document_passes_strict_validation(cli: str) -> None:
+    result = convert_document(Document.from_json({"version": 1, "blocks": []}), carve_command=cli)
+    assert result.diagnostics == ()
+    assert result.source == carve.fmt("")["source"]
+
+
+def test_a_carriage_return_in_code_survives_formatting(cli: str) -> None:
+    block = {"type": "code_block", "text": "hello\rworld"}
+    document = Document.from_json({"version": 1, "blocks": [block]})
+    result = convert_document(document, carve_command=cli)
+    assert result.diagnostics == ()
+    assert "hello\rworld" in result.source

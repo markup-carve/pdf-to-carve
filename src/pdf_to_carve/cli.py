@@ -136,7 +136,7 @@ def main(argv: list[str] | None = None) -> int:
                 encoding="utf-8",
             )
         if args.output:
-            args.output.write_text(result.source, encoding="utf-8")
+            args.output.write_text(result.source, encoding="utf-8", newline="")
         else:
             sys.stdout.write(result.source)
         if args.review_html:

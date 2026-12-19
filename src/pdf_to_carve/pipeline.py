@@ -247,7 +247,7 @@ def _official_check(source: str, command: str) -> tuple[str, ...]:
     executable = _executable(command)
     with tempfile.TemporaryDirectory(prefix="pdf-to-carve-check-") as directory:
         source_path = Path(directory) / "document.crv"
-        source_path.write_text(source, encoding="utf-8")
+        source_path.write_text(source, encoding="utf-8", newline="")
         formatted = subprocess.run(
             [executable, "fmt", "--check", str(source_path)],
             capture_output=True,

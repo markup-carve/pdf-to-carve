@@ -3,6 +3,7 @@
 import io
 import json
 import subprocess
+import sys
 from pathlib import Path
 
 import carve
@@ -21,6 +22,10 @@ def cli(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> str:
 
     def run(args: list[str], **_kwargs: object) -> subprocess.CompletedProcess[str]:
         source = Path(args[-1]).read_bytes().decode("utf-8")
+        if args[1] == "ast":
+            return subprocess.CompletedProcess(
+                args, 0, json.dumps(carve.parse(source)["tree"]).encode("utf-8"), b""
+            )
         if args[1] == "lint":
             failed = bool(carve.lint(source)["diagnostics"])
             return subprocess.CompletedProcess(args, int(failed), "", "")
@@ -124,3 +129,34 @@ def test_stdout_holds_the_canonical_bytes(
     assert main([str(source), "--from-json", "--carve-command", cli]) == 0
     stdout.flush()
     assert raw.getvalue() == b"\\*not emphasis*\n\nsecond\n"
+
+
+def test_a_format_that_changes_the_tree_is_rejected(cli: str) -> None:
+    # fmt turns this unclosed fence into an empty admonition and drops "important".
+    result = convert_document(_paragraph(" ::: note important"), carve_command=cli)
+    assert result.diagnostics
+    assert "important" in result.source
+
+
+def test_stdout_is_utf8_whatever_the_locale(
+    cli: str, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from pdf_to_carve.cli import main
+
+    source = tmp_path / "doc.json"
+    block = {"type": "paragraph", "content": [{"type": "text", "text": "*café*"}]}
+    source.write_text(json.dumps({"version": 1, "blocks": [block]}), encoding="utf-8")
+    raw = io.BytesIO()
+    monkeypatch.setattr("sys.stdout", io.TextIOWrapper(raw, encoding="cp1252", newline="\r\n"))
+    assert main([str(source), "--from-json", "--carve-command", cli]) == 0
+    sys.stdout.flush()
+    assert raw.getvalue() == "\\*café*\n".encode()
+
+
+def test_a_format_with_another_tree_is_not_returned(
+    cli: str, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(carve, "fmt", lambda _source: {"source": "changed\n", "diagnostics": []})
+    result = convert_document(_paragraph("kept"), carve_command=cli)
+    assert result.source == "kept\n"
+    assert result.diagnostics

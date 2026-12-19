@@ -218,24 +218,58 @@ def _executable(command: str) -> str:
     return executable
 
 
-def _canonical_source(source: str, command: str) -> str:
-    """Return `carve fmt` output, or the source unchanged when fmt refuses it.
+_SOURCE_FIELDS = frozenset({"pos", "srcByteLength"})
 
-    The writer escapes conservatively. Carve 0.2 defines the minimal escape set by
-    reparse (C2-W-010), so only the official formatter can supply it; fmt never
-    changes the tree (C2-W-008). A refusal is reported by `_official_check`.
-    """
-    executable = _executable(command)
+
+def _tree(value: object) -> object:
+    if isinstance(value, dict):
+        return {key: _tree(item) for key, item in value.items() if key not in _SOURCE_FIELDS}
+    if isinstance(value, list):
+        return [_tree(item) for item in value]
+    return value
+
+
+def _run_bytes(executable: str, args: list[str], source: str) -> bytes | None:
     with tempfile.TemporaryDirectory(prefix="pdf-to-carve-fmt-") as directory:
         source_path = Path(directory) / "document.crv"
         source_path.write_text(source, encoding="utf-8", newline="")
         # Bytes, not text mode: universal newlines would turn a code block's `\r` into `\n`.
-        formatted = subprocess.run(
-            [executable, "fmt", str(source_path)], capture_output=True, check=False
+        completed = subprocess.run(
+            [executable, *args, str(source_path)], capture_output=True, check=False
         )
-    if formatted.returncode or not formatted.stdout:
+    return None if completed.returncode or not completed.stdout else completed.stdout
+
+
+def _clean(executable: str, source: str) -> bool:
+    with tempfile.TemporaryDirectory(prefix="pdf-to-carve-lint-") as directory:
+        source_path = Path(directory) / "document.crv"
+        source_path.write_text(source, encoding="utf-8", newline="")
+        linted = subprocess.run(
+            [executable, "lint", str(source_path)], capture_output=True, check=False
+        )
+    return linted.returncode == 0
+
+
+def _canonical_source(source: str, command: str) -> str:
+    """Return `carve fmt` output when it keeps the tree, else the source unchanged.
+
+    The writer escapes conservatively. Carve 0.2 defines the minimal escape set by
+    reparse (C2-W-010), so only the official formatter can supply it. Writer output
+    that fails lint, or whose tree fmt changes (C2-W-008), is kept as written so
+    `_official_check` reports it instead of a repaired copy hiding the defect.
+    """
+    executable = _executable(command)
+    if not _clean(executable, source):
         return source
-    return formatted.stdout.decode("utf-8")
+    formatted = _run_bytes(executable, ["fmt"], source)
+    if formatted is None:
+        return source
+    canonical = formatted.decode("utf-8")
+    before = _run_bytes(executable, ["ast"], source)
+    after = _run_bytes(executable, ["ast"], canonical)
+    if before is None or after is None or _tree(json.loads(before)) != _tree(json.loads(after)):
+        return source
+    return canonical
 
 
 def _checked(source: str, command: str) -> tuple[str, tuple[str, ...]]:

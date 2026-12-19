@@ -140,8 +140,8 @@ def main(argv: list[str] | None = None) -> int:
             args.output.write_text(result.source, encoding="utf-8", newline="")
         else:
             if isinstance(sys.stdout, io.TextIOWrapper):
-                # Windows would write CRLF; carve fmt --check compares bytes.
-                sys.stdout.reconfigure(newline="")
+                # Write the validated bytes: no CRLF, no locale code page.
+                sys.stdout.reconfigure(encoding="utf-8", newline="")
             sys.stdout.write(result.source)
         if args.review_html:
             write_review(

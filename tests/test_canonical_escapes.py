@@ -133,11 +133,15 @@ def test_stdout_holds_the_canonical_bytes(
     assert raw.getvalue() == b"\\*not emphasis*\n\nsecond\n"
 
 
-def test_a_format_that_changes_the_tree_is_rejected(cli: str) -> None:
-    # fmt turns this unclosed fence into an empty admonition and drops "important".
-    result = convert_document(_paragraph(" ::: note important"), carve_command=cli)
+def test_writer_output_that_fails_lint_is_not_repaired(
+    cli: str, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    # fmt would turn this unclosed fence into an empty admonition and drop "important".
+    defective = " ::: note important\n"
+    monkeypatch.setattr("pdf_to_carve.pipeline.to_carve", lambda *_args, **_kwargs: defective)
+    result = convert_document(_paragraph("x"), carve_command=cli)
     assert result.diagnostics
-    assert "important" in result.source
+    assert result.source == defective
 
 
 def test_stdout_is_utf8_whatever_the_locale(

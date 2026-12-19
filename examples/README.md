@@ -32,7 +32,7 @@ python examples/render_markdown.py examples/*/result.crv
 
 The Markdown step uses `carve-lang`, the PyO3 binding over carve-rs, pinned in
 `pyproject.toml` and resolved in `uv.lock`. `uv sync --extra dev` installs it.
-The published 0.2.2 binding supplies the Markdown writer. The committed
+The published 0.2.3 binding supplies the Markdown writer. The committed
 `.md` files are checked against it by `tests/test_example_snapshots.py`.
 
 The renderer used to be `@markup-carve/carve` through a Node script, which is why

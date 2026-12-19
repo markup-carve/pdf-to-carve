@@ -1,5 +1,6 @@
 """Strict validation returns the minimal escapes the official formatter writes."""
 
+import io
 import json
 import subprocess
 from pathlib import Path
@@ -103,3 +104,23 @@ def test_the_output_file_holds_the_canonical_bytes(cli: str, tmp_path: Path) -> 
     source.write_text(json.dumps({"version": 1, "blocks": paragraphs}), encoding="utf-8")
     assert main([str(source), "--from-json", "--carve-command", cli, "-o", str(output)]) == 0
     assert output.read_bytes() == b"\\*not emphasis*\n\nsecond\n"
+
+
+def test_stdout_holds_the_canonical_bytes(
+    cli: str, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from pdf_to_carve.cli import main
+
+    source = tmp_path / "doc.json"
+    paragraphs = [
+        {"type": "paragraph", "content": [{"type": "text", "text": text}]}
+        for text in ("*not emphasis*", "second")
+    ]
+    source.write_text(json.dumps({"version": 1, "blocks": paragraphs}), encoding="utf-8")
+    raw = io.BytesIO()
+    # A stream that translates like Windows stdout.
+    stdout = io.TextIOWrapper(raw, encoding="utf-8", newline="\r\n")
+    monkeypatch.setattr("sys.stdout", stdout)
+    assert main([str(source), "--from-json", "--carve-command", cli]) == 0
+    stdout.flush()
+    assert raw.getvalue() == b"\\*not emphasis*\n\nsecond\n"

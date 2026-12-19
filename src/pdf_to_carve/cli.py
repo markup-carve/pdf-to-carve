@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import argparse
+import io
 import json
 import sys
 from pathlib import Path
@@ -138,6 +139,9 @@ def main(argv: list[str] | None = None) -> int:
         if args.output:
             args.output.write_text(result.source, encoding="utf-8", newline="")
         else:
+            if isinstance(sys.stdout, io.TextIOWrapper):
+                # Windows would write CRLF; carve fmt --check compares bytes.
+                sys.stdout.reconfigure(newline="")
             sys.stdout.write(result.source)
         if args.review_html:
             write_review(

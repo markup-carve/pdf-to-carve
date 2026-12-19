@@ -265,6 +265,8 @@ def _canonical_source(source: str, command: str) -> str:
     if formatted is None:
         return source
     canonical = formatted.decode("utf-8")
+    if canonical == source:
+        return source
     before = _run_bytes(executable, ["ast"], source)
     after = _run_bytes(executable, ["ast"], canonical)
     if before is None or after is None or _tree(json.loads(before)) != _tree(json.loads(after)):

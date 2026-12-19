@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 import argparse
-import io
 import json
 import sys
 from pathlib import Path
@@ -139,10 +138,14 @@ def main(argv: list[str] | None = None) -> int:
         if args.output:
             args.output.write_text(result.source, encoding="utf-8", newline="")
         else:
-            if isinstance(sys.stdout, io.TextIOWrapper):
+            buffer = getattr(sys.stdout, "buffer", None)
+            if buffer is None:
+                sys.stdout.write(result.source)
+            else:
                 # Write the validated bytes: no CRLF, no locale code page.
-                sys.stdout.reconfigure(encoding="utf-8", newline="")
-            sys.stdout.write(result.source)
+                sys.stdout.flush()
+                buffer.write(result.source.encode("utf-8"))
+                buffer.flush()
         if args.review_html:
             write_review(
                 args.review_html,

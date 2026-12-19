@@ -148,9 +148,10 @@ def test_stdout_is_utf8_whatever_the_locale(
     source.write_text(json.dumps({"version": 1, "blocks": [block]}), encoding="utf-8")
     raw = io.BytesIO()
     monkeypatch.setattr("sys.stdout", io.TextIOWrapper(raw, encoding="cp1252", newline="\r\n"))
+    stdout = sys.stdout
     assert main([str(source), "--from-json", "--carve-command", cli]) == 0
-    sys.stdout.flush()
     assert raw.getvalue() == "\\*café*\n".encode()
+    assert (stdout.encoding, sys.stdout) == ("cp1252", stdout)
 
 
 def test_a_format_with_another_tree_is_not_returned(

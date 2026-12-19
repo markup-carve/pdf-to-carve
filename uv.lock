@@ -17,17 +17,17 @@ wheels = [
 
 [[package]]
 name = "carve-lang"
-version = "0.2.2"
+version = "0.2.3"
 source = { registry = "https://pypi.org/simple" }
-sdist = { url = "https://files.pythonhosted.org/packages/bd/5a/2db6c34f96ac323f6d031ee74dee65d8b062b268c8d5cef118f770d83dcf/carve_lang-0.2.2.tar.gz", hash = "sha256:2a5c5ae629756943f8e6c5a8716ecb4c58ff903e37b6b3f398e9f4ce0a794d6d", size = 35731, upload-time = "2026-12-15T03:34:27.331Z" }
+sdist = { url = "https://files.pythonhosted.org/packages/a3/8e/b5ef470e43db3acd8c694b02dcf6ca7d09f64fb99c8fdce3aafa15e387e9/carve_lang-0.2.3.tar.gz", hash = "sha256:541b6a4dab46a6c97c06dc7d7e73a3472bd36cfb00d1225e5b723cfcfe396336", size = 36105, upload-time = "2026-12-19T06:08:07.811Z" }
 wheels = [
-    { url = "https://files.pythonhosted.org/packages/9a/57/3cff0c1adb9eec0134b6c2d8a6b8782195cea06a9e0fedb981052192ffbe/carve_lang-0.2.2-cp38-abi3-macosx_10_12_x86_64.whl", hash = "sha256:c3202b1957c1fa74d8379741cf7fe66380bc01f5b2ddb5db794a12c545eaea78", size = 9339812, upload-time = "2026-12-15T03:34:14.353Z" },
-    { url = "https://files.pythonhosted.org/packages/1c/8b/0bae35f92b9da87c976221dba7b570986c30f6a52c8365c1d98f2c81b7e4/carve_lang-0.2.2-cp38-abi3-macosx_11_0_arm64.whl", hash = "sha256:5bbc39c696a89d579d3ed40a04f60d90a02f8c7e854e3856ee8a0db433bbab09", size = 8736643, upload-time = "2026-12-15T03:34:16.191Z" },
-    { url = "https://files.pythonhosted.org/packages/a3/c9/3a9c6e9022519de3cbe920305dac3017b574ae80001b6990903247393439/carve_lang-0.2.2-cp38-abi3-manylinux2014_aarch64.manylinux_2_17_aarch64.whl", hash = "sha256:40be8321e9e9d6ced04fed907cca936a9493da0734ecadb28dcd5e16b4e4bb06", size = 9601500, upload-time = "2026-12-15T03:34:17.821Z" },
-    { url = "https://files.pythonhosted.org/packages/74/e4/1d14c43d3800bafd5d8765c5c7a858d95fca985b25463e80cbd0599c8047/carve_lang-0.2.2-cp38-abi3-manylinux2014_x86_64.manylinux_2_17_x86_64.whl", hash = "sha256:acb5e08717d64ee946c51185de7d44c8d0fcf238324863e3a395305df87c6014", size = 9767219, upload-time = "2026-12-15T03:34:19.413Z" },
-    { url = "https://files.pythonhosted.org/packages/71/f6/f889a199e4a0280785bcc7261247d10d410fd4e9f7c01dc6797d5e6b10a6/carve_lang-0.2.2-cp38-abi3-musllinux_1_2_aarch64.whl", hash = "sha256:5791a0f97924c90e91022110f2135c42d651a142deb0bcf5de132144170b318d", size = 9783707, upload-time = "2026-12-15T03:34:21.493Z" },
-    { url = "https://files.pythonhosted.org/packages/33/3c/694e2054a0decab91f8f838de5199bad0ff55e53abb41a324e6533becad6/carve_lang-0.2.2-cp38-abi3-musllinux_1_2_x86_64.whl", hash = "sha256:8de8a4afea0d7c9d16f3a097799b63f1aaa326422b27656b46f4b308688f6dcc", size = 10292235, upload-time = "2026-12-15T03:34:23.58Z" },
-    { url = "https://files.pythonhosted.org/packages/f3/5d/7447e67f1dc3c63b5f0b604271a5897ededb775ec3cbd261b04d3a92881d/carve_lang-0.2.2-cp38-abi3-win_amd64.whl", hash = "sha256:042b5afa99e74bd5bc2ac4012eeebcd2052a6fd3014f84cbb13d3f3361fec560", size = 9761967, upload-time = "2026-12-15T03:34:25.722Z" },
+    { url = "https://files.pythonhosted.org/packages/51/40/f6ba6b930062a7c4b793002561f78318e1a3b67bcd41ea940be2abea07bd/carve_lang-0.2.3-cp38-abi3-macosx_10_12_x86_64.whl", hash = "sha256:9f52040c93050740a9b6e8d025c9e7a631c86bdced87fd0db0c4d66f2e1ca38d", size = 9444272, upload-time = "2026-12-19T06:07:52.259Z" },
+    { url = "https://files.pythonhosted.org/packages/6e/b3/59b94698a1816fc6efa70a0b7f951a53bffb9ffe6aaabafbaacb66d51103/carve_lang-0.2.3-cp38-abi3-macosx_11_0_arm64.whl", hash = "sha256:98f942919c60d291bec0ede4d57b39b91d2b2bff401d81a6c3e058baf64c2c53", size = 8906424, upload-time = "2026-12-19T06:07:54.711Z" },
+    { url = "https://files.pythonhosted.org/packages/eb/f1/dceed6bbac12eb09280c1ba4e25bb7f2a9ebb3061f8a94851b3aa211e68a/carve_lang-0.2.3-cp38-abi3-manylinux2014_aarch64.manylinux_2_17_aarch64.whl", hash = "sha256:49068977418c76cab7399c84c48ad87d0ebe0c56ef7942e885dec0305dd5d8b1", size = 9734164, upload-time = "2026-12-19T06:07:56.802Z" },
+    { url = "https://files.pythonhosted.org/packages/ef/90/99f8a79e2e40005a3580e03798b9909607a3f0cafd68f8f481fd176b15af/carve_lang-0.2.3-cp38-abi3-manylinux2014_x86_64.manylinux_2_17_x86_64.whl", hash = "sha256:11a515f9b338935f24179c5949445f7e59adb9ce60cc7a39fe084e8540293831", size = 9903193, upload-time = "2026-12-19T06:07:59.014Z" },
+    { url = "https://files.pythonhosted.org/packages/a6/91/9384d07a42dbdb87f9f3581e5d286c3a9c368e9c03b31d056bd716090bed/carve_lang-0.2.3-cp38-abi3-musllinux_1_2_aarch64.whl", hash = "sha256:543472cca68af3783973043dd161ce0fc80c77b733b80729d657189c9c9c4805", size = 9907024, upload-time = "2026-12-19T06:08:01.138Z" },
+    { url = "https://files.pythonhosted.org/packages/a6/1e/d78ae1660aa4bb23a423ac1e738dc306f3911011e72ff15718b4e2ed6eb4/carve_lang-0.2.3-cp38-abi3-musllinux_1_2_x86_64.whl", hash = "sha256:b50eba4c79da2c6d5b5d3b5ae040394199735cb8fe1b65137089a1f51553ecc5", size = 10423402, upload-time = "2026-12-19T06:08:03.767Z" },
+    { url = "https://files.pythonhosted.org/packages/a0/69/4bac7f6f12599f9bb550e90878def25cc2306f0fd8a37860c22c9c04d723/carve_lang-0.2.3-cp38-abi3-win_amd64.whl", hash = "sha256:f0fdbabd1eb3be449e0a73c024395ea8e5b1085830c4c1334e2db7bb4606befc", size = 9853183, upload-time = "2026-12-19T06:08:06.261Z" },
 ]
 
 [[package]]
@@ -255,7 +255,7 @@ pymupdf = [
 
 [package.metadata]
 requires-dist = [
-    { name = "carve-lang", marker = "extra == 'dev'", specifier = "==0.2.2" },
+    { name = "carve-lang", marker = "extra == 'dev'", specifier = "==0.2.3" },
     { name = "jsonschema", marker = "extra == 'dev'", specifier = ">=4.25,<5" },
     { name = "pillow", marker = "python_full_version < '3.11'", specifier = ">=12.3,<13" },
     { name = "pillow", marker = "python_full_version >= '3.11'", specifier = ">=13,<14" },

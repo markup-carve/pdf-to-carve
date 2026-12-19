@@ -4,6 +4,11 @@
 
 ## 0.2.4 - 2026-12-19
 
+### Fixes
+
+- Strict validation (`--carve-command`) passes on text with literal markup characters such as `*not emphasis*`: the output now carries the escapes `carve fmt` writes. Text that lint flags even after `carve fmt`, such as a literal `<u>`, can still fail it (#79, markup-carve/carve#8355).
+- Text indented before a block marker such as `:::`, `-` or `>` stays text instead of opening that block and losing words (#80).
+
 ### Improvements
 
 - PDF conversion tests and Markdown examples now use carve-lang 0.2.3, built on Carve 0.2.3; the example outputs are unchanged (#77).

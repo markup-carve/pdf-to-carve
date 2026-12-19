@@ -85,6 +85,10 @@ def _escape_block_start(text: str) -> str:
     marker, a quote line, an admonition body. A lone `+` there is a continuation
     marker, and `\\---` would still render an en dash, so each dash is escaped.
     """
+    # Indentation does not stop a block opener, so test what follows it.
+    body = text.lstrip(" \t")
+    if body != text:
+        return text[: len(text) - len(body)] + _escape_block_start(body)
     if text == "+":
         return "\\+"
     # `---yaml` and `--- x` open a typed metadata block, so any leading run counts.

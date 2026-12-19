@@ -2,6 +2,12 @@
 
 ## Unreleased
 
+## 0.2.4 - 2026-12-19
+
+### Improvements
+
+- PDF conversion tests and Markdown examples now use carve-lang 0.2.3, built on Carve 0.2.3; the example outputs are unchanged (#77).
+
 ## 0.2.3 - 2026-12-15
 
 ### Improvements

@@ -2,6 +2,7 @@
 
 import io
 import json
+import re
 import subprocess
 import sys
 from pathlib import Path
@@ -14,6 +15,7 @@ from pdf_to_carve.pipeline import ConversionOptions, convert, convert_document
 
 ROOT = Path(__file__).parents[1]
 COMPARISON = ROOT / "docs/comparisons/php-pdfparser-v3.3.0"
+_POS = r'"pos": \{[^}]*\}, '
 
 
 @pytest.fixture
@@ -23,9 +25,9 @@ def cli(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> str:
     def run(args: list[str], **_kwargs: object) -> subprocess.CompletedProcess[str]:
         source = Path(args[-1]).read_bytes().decode("utf-8")
         if args[1] == "ast":
-            return subprocess.CompletedProcess(
-                args, 0, json.dumps(carve.parse(source)["tree"]).encode("utf-8"), b""
-            )
+            assert "--no-positions" in args
+            tree = json.dumps(carve.parse(source)["tree"])
+            return subprocess.CompletedProcess(args, 0, re.sub(_POS, "", tree).encode(), b"")
         if args[1] == "lint":
             failed = bool(carve.lint(source)["diagnostics"])
             return subprocess.CompletedProcess(args, int(failed), "", "")

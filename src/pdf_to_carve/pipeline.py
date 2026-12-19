@@ -218,15 +218,10 @@ def _executable(command: str) -> str:
     return executable
 
 
-_SOURCE_FIELDS = frozenset({"pos", "srcByteLength"})
-
-
-def _tree(value: object) -> object:
-    if isinstance(value, dict):
-        return {key: _tree(item) for key, item in value.items() if key not in _SOURCE_FIELDS}
-    if isinstance(value, list):
-        return [_tree(item) for item in value]
-    return value
+def _tree(ast: bytes) -> object:
+    tree = json.loads(ast)
+    tree.pop("srcByteLength", None)
+    return tree
 
 
 def _run_bytes(executable: str, args: list[str], source: str) -> bytes | None:
@@ -267,9 +262,9 @@ def _canonical_source(source: str, command: str) -> str:
     canonical = formatted.decode("utf-8")
     if canonical == source:
         return source
-    before = _run_bytes(executable, ["ast"], source)
-    after = _run_bytes(executable, ["ast"], canonical)
-    if before is None or after is None or _tree(json.loads(before)) != _tree(json.loads(after)):
+    before = _run_bytes(executable, ["ast", "--no-positions"], source)
+    after = _run_bytes(executable, ["ast", "--no-positions"], canonical)
+    if before is None or after is None or _tree(before) != _tree(after):
         return source
     return canonical
 

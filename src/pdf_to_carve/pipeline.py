@@ -208,17 +208,77 @@ def _render_pages(
         doc.close()
 
 
-def _official_check(source: str, command: str) -> tuple[str, ...]:
+def _executable(command: str) -> str:
     expanded = Path(command).expanduser()
     if expanded.is_absolute() or expanded.parent != Path("."):
-        executable = str(expanded.resolve())
-    else:
-        executable = shutil.which(command)
-        if executable is None:
-            raise FileNotFoundError(f"Carve CLI was not found: {command}")
+        return str(expanded.resolve())
+    executable = shutil.which(command)
+    if executable is None:
+        raise FileNotFoundError(f"Carve CLI was not found: {command}")
+    return executable
+
+
+def _tree(ast: bytes) -> object:
+    tree = json.loads(ast)
+    tree.pop("srcByteLength", None)
+    return tree
+
+
+def _run_bytes(executable: str, args: list[str], source: str) -> bytes | None:
+    with tempfile.TemporaryDirectory(prefix="pdf-to-carve-fmt-") as directory:
+        source_path = Path(directory) / "document.crv"
+        source_path.write_text(source, encoding="utf-8", newline="")
+        # Bytes, not text mode: universal newlines would turn a code block's `\r` into `\n`.
+        completed = subprocess.run(
+            [executable, *args, str(source_path)], capture_output=True, check=False
+        )
+    return None if completed.returncode or not completed.stdout else completed.stdout
+
+
+def _clean(executable: str, source: str) -> bool:
+    with tempfile.TemporaryDirectory(prefix="pdf-to-carve-lint-") as directory:
+        source_path = Path(directory) / "document.crv"
+        source_path.write_text(source, encoding="utf-8", newline="")
+        linted = subprocess.run(
+            [executable, "lint", str(source_path)], capture_output=True, check=False
+        )
+    return linted.returncode == 0
+
+
+def _canonical_source(source: str, command: str) -> str:
+    """Return `carve fmt` output when it keeps the tree, else the source unchanged.
+
+    The writer escapes conservatively. Carve 0.2 defines the minimal escape set by
+    reparse (C2-W-010), so only the official formatter can supply it. Writer output
+    that fails lint, or whose tree fmt changes (C2-W-008), is kept as written so
+    `_official_check` reports it instead of a repaired copy hiding the defect.
+    """
+    executable = _executable(command)
+    if not _clean(executable, source):
+        return source
+    formatted = _run_bytes(executable, ["fmt"], source)
+    if formatted is None:
+        return source
+    canonical = formatted.decode("utf-8")
+    if canonical == source:
+        return source
+    before = _run_bytes(executable, ["ast", "--no-positions"], source)
+    after = _run_bytes(executable, ["ast", "--no-positions"], canonical)
+    if before is None or after is None or _tree(before) != _tree(after):
+        return source
+    return canonical
+
+
+def _checked(source: str, command: str) -> tuple[str, tuple[str, ...]]:
+    source = _canonical_source(source, command)
+    return source, _official_check(source, command)
+
+
+def _official_check(source: str, command: str) -> tuple[str, ...]:
+    executable = _executable(command)
     with tempfile.TemporaryDirectory(prefix="pdf-to-carve-check-") as directory:
         source_path = Path(directory) / "document.crv"
-        source_path.write_text(source, encoding="utf-8")
+        source_path.write_text(source, encoding="utf-8", newline="")
         formatted = subprocess.run(
             [executable, "fmt", "--check", str(source_path)],
             capture_output=True,
@@ -365,7 +425,9 @@ def convert(path: Path, options: ConversionOptions | None = None) -> ConversionR
     if cache_write:
         cache_write[0].put(cache_write[1], cache_write[2])
     source = to_carve(document, confidence_annotations=options.confidence_annotations)
-    diagnostics = _official_check(source, options.carve_command) if options.carve_command else ()
+    diagnostics: tuple[str, ...] = ()
+    if options.carve_command:
+        source, diagnostics = _checked(source, options.carve_command)
     source_format = "pdf" if path.suffix.lower() == ".pdf" else "image"
     return ConversionResult(
         source, document, selected, diagnostics, _document_warnings(document), source_format
@@ -389,7 +451,9 @@ def convert_document(
 ) -> ConversionResult:
     """Serialize an already validated document, optionally running official checks."""
     source = to_carve(document, confidence_annotations=confidence_annotations)
-    diagnostics = _official_check(source, carve_command) if carve_command else ()
+    diagnostics: tuple[str, ...] = ()
+    if carve_command:
+        source, diagnostics = _checked(source, carve_command)
     return ConversionResult(
         source,
         document,

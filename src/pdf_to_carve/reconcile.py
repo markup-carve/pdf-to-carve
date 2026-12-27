@@ -78,9 +78,9 @@ def _diagram_syntax(text: str) -> set[str]:
     }
 
 
-def _chart_tokens(value: Any) -> list[str]:
-    """Return words and numbers in order; a number keeps its sign and decimals."""
-    return re.findall(r"[-+\u2212]?\d+(?:[.,]\d+)*(?!\w)|[\w$]+", _text(value))
+def _chart_words(value: Any) -> list[str]:
+    """Return the words in order; splitting at spaces only keeps signs and units."""
+    return _text(value).replace("\N{MINUS SIGN}", "-").split()
 
 
 def _chart_titles(value: Any) -> list[str]:
@@ -96,11 +96,11 @@ def _chart_titles(value: Any) -> list[str]:
     ]
 
 
-def _chart_evidence(source: str) -> tuple[Counter[str], list[str], list[str]] | None:
-    """Return all tokens a simple Chart.js document shows, its labels and its values.
+def _chart_evidence(source: str) -> tuple[Counter[str], list[list[str]]] | None:
+    """Return the words a Chart.js document shows and the orders its data may stand in.
 
-    Only one flat dataset is supported: with more, the text of the page does not
-    tell which value belongs to which dataset.
+    Only one flat dataset with labels that contain a letter is supported. In
+    other charts the text of the page does not tell which number belongs where.
     """
     try:
         chart = json.loads(source, parse_float=str, parse_int=str)
@@ -115,14 +115,15 @@ def _chart_evidence(source: str) -> tuple[Counter[str], list[str], list[str]] | 
             return None
     except (ValueError, KeyError, TypeError, AttributeError, RecursionError):
         return None
-    label_tokens, value_tokens = _chart_tokens(labels), _chart_tokens(values)
-    shown = Counter([*label_tokens, *value_tokens, *_chart_tokens([name, *titles])])
-    return shown, label_tokens, value_tokens
+    if not labels or not all(re.search(r"[^\W\d_]", label) for label in labels):
+        return None
+    rows = _chart_words([part for pair in zip(labels, values, strict=True) for part in pair])
+    orders = [rows, _chart_words([*labels, *values]), _chart_words([*values, *labels])]
+    return Counter([*rows, *_chart_words([name, *titles])]), orders
 
 
-def _in_order(part: list[str], whole: list[str]) -> bool:
-    remaining = iter(whole)
-    return all(token in remaining for token in part)
+def _contains(whole: list[str], part: list[str]) -> bool:
+    return any(whole[i : i + len(part)] == part for i in range(len(whole) - len(part) + 1))
 
 
 def _provenance_by_block(document: dict[str, Any]) -> dict[int, dict[str, Any]]:
@@ -232,20 +233,20 @@ class _Baseline:
         return None
 
     def chart(self, candidate: dict[str, Any], cursor: int) -> tuple[int, int, Any] | None:
-        """Match a chart whose labels and values the text states in the same order."""
+        """Match a chart whose data the text states in one of the usual orders."""
         evidence = _chart_evidence(_text(candidate))
         if evidence is None:
             return None
-        wanted, labels, values = evidence
+        wanted, orders = evidence
         for start in range(cursor, len(self.blocks)):
             found: list[str] = []
             for end in range(start + 1, min(len(self.blocks), start + self.max_span) + 1):
-                tokens = _chart_tokens(self.blocks[end - 1])
+                tokens = _chart_words(self.blocks[end - 1])
                 found += tokens
                 if not tokens or not Counter(found) <= wanted:
                     break
                 if len(found) == wanted.total():
-                    if _in_order(labels, found) and _in_order(values, found):
+                    if any(_contains(found, order) for order in orders):
                         repair = _repair(self.blocks[start:end], candidate, False)
                         if repair is not None:
                             return start, end, repair

@@ -260,6 +260,29 @@ def test_hidden_chart_title_stays_text() -> None:
     assert [block["type"] for block in result] == ["paragraph", "code_block"]
 
 
+@pytest.mark.parametrize(
+    ("text", "labels", "values"),
+    [
+        ("1 10 2 1", ["1", "2"], [1, 10]),
+        ("Jan -.5 Feb 20.5", ["Jan", "Feb"], [5, 20.5]),
+        ("Jan (10) Feb 20.5", ["Jan", "Feb"], [10, 20.5]),
+    ],
+)
+def test_chart_with_unclear_numbers_is_rejected(
+    text: str, labels: list[str], values: list[float]
+) -> None:
+    blocks = _label_blocks(text)
+    data = {"labels": labels, "datasets": [{"data": values}]}
+    source = json.dumps({"type": "bar", "data": data})
+    assert _reconcile_code(blocks, "chart", source) == blocks
+
+
+@pytest.mark.parametrize("text", ["Jan \N{MINUS SIGN}10 Feb 20.5", "Jan Feb -10 20.5"])
+def test_chart_matches_the_usual_orders_and_minus_signs(text: str) -> None:
+    (block,) = _reconcile_code(_label_blocks("By month", "Sales", text), "chart", _chart(-10, 20.5))
+    assert block["language"] == "chart"
+
+
 def test_chart_needs_every_repeated_value() -> None:
     blocks = _label_blocks("By month", "Sales", "Jan 10 Feb")
     assert _reconcile_code(blocks, "chart", _chart(10, 10)) == blocks

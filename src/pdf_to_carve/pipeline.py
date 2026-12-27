@@ -162,6 +162,9 @@ def _baseline_prompt(document: dict[str, Any], max_bytes: int = 60_000) -> str:
             else:
                 truncated = True
     for block in document.get("blocks", []):
+        if block.get("type") == "figure":
+            # Folder names of this computer are no business of the provider.
+            block = {**block, "src": "/".join(block["src"].split("/")[-2:])}
         candidate = {**envelope, "blocks": [*envelope["blocks"], block], "truncated": True}
         if size(candidate) > max_bytes:
             truncated = True

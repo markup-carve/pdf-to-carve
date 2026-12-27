@@ -1,5 +1,6 @@
 """Text, notes, tables and references a PDF states must reach the Carve output."""
 
+import os
 from collections.abc import Callable
 from pathlib import Path
 from typing import Any
@@ -9,7 +10,13 @@ import pytest
 from PIL import Image
 
 from pdf_to_carve.cli import main
-from pdf_to_carve.pipeline import ConversionOptions, ConversionResult, convert
+from pdf_to_carve.pdfium_backend import _asset_source
+from pdf_to_carve.pipeline import (
+    ConversionOptions,
+    ConversionResult,
+    _baseline_prompt,
+    convert,
+)
 
 Text = tuple[float, float, str, float]
 
@@ -52,6 +59,7 @@ def _table(first: str, second: str, caption: str | None = None) -> list[Text]:
         (("0.5 mg", "1.5 mg"), "0.5 mg\n\n1.5 mg\n"),
         (("0. zero", "1. one"), "0\\. zero\n\n1\\. one\n"),
         (("1.Alpha", "2.Beta"), "1. Alpha\n2. Beta\n"),
+        (("1)10 mg", "2)20 mg"), "1. 10 mg\n2. 20 mg\n"),
     ],
 )
 def test_only_list_markers_open_a_numbered_list(
@@ -155,13 +163,37 @@ def test_tables_with_different_captions_stay_separate(tmp_path: Path) -> None:
     assert result.source.endswith("| B | 4 |\n^ Table 2: Pears\n")
 
 
-def test_table_with_a_continued_caption_is_merged(tmp_path: Path) -> None:
+@pytest.mark.parametrize("caption", ["Table 1: Apples", "Table 1: Apples (kg)"])
+def test_table_with_a_continued_caption_is_merged(tmp_path: Path, caption: str) -> None:
     result = _convert(
         tmp_path,
-        _table("1", "2", "Table 1: Apples"),
-        _table("3", "4", "Table 1: Apples (continued)"),
+        _table("1", "2", caption),
+        _table("3", "4", f"{caption} (continued)"),
     )
-    assert result.source.endswith("| B | 2 |\n| A | 3 |\n| B | 4 |\n^ Table 1: Apples\n")
+    assert result.source.endswith(f"| B | 2 |\n| A | 3 |\n| B | 4 |\n^ {caption}\n")
+
+
+def test_large_page_count_is_page_furniture(tmp_path: Path) -> None:
+    pages = ([(60, 150, "Text", 11), (60, 780, f"Page {n} of 2", 16)] for n in (1, 2))
+    assert "Page" not in _convert(tmp_path, *pages).source
+
+
+def test_provider_prompt_names_no_local_folder() -> None:
+    figure = {"type": "figure", "src": "../client-name/images/page-1-raster-1.png", "alt": ""}
+    prompt = _baseline_prompt({"version": 1, "blocks": [figure]})
+    assert "images/page-1-raster-1.png" in prompt
+    assert "client-name" not in prompt
+
+
+def test_asset_on_another_drive_gets_an_absolute_reference(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    def another_drive(*_paths: Path) -> str:
+        raise ValueError("path is on mount 'D:'")
+
+    monkeypatch.setattr(os.path, "relpath", another_drive)
+    target = tmp_path / "assets" / "a.png"
+    assert _asset_source(target, tmp_path) == target.resolve().as_uri()
 
 
 def test_provenance_keeps_its_page_after_a_table_merge(tmp_path: Path) -> None:

@@ -318,7 +318,7 @@ def _furniture_keys(
     region = "top" if top <= page_height * 0.12 else "bottom"
     keys = {f"{region}:{text}"}
     heading_sized = max(item["size"] for item in row) >= body_size * 1.3
-    if heading_sized and not re.fullmatch(r"\W*(?:page\s+)?\d+\W*", text):
+    if heading_sized and not re.fullmatch(r"\W*(?:page\s+)?\d+(?:\s*(?:of|/)\s*\d+)?\W*", text):
         return keys
     # A page number keeps its distance to the page it stands on; other numbers do not.
     for match in re.finditer(r"\b\d+\b", text):
@@ -646,7 +646,7 @@ def _asset_source(target: Path, base: Path | None) -> str:
         try:
             return Path(os.path.relpath(target, base)).as_posix()
         except ValueError:  # Another Windows drive has no relative path.
-            pass
+            return target.resolve().as_uri()
     return f"{target.parent.name}/{target.name}"
 
 
@@ -885,7 +885,9 @@ def _plain(nodes: list[dict[str, Any]]) -> str:
 
 def _caption_key(table: dict[str, Any]) -> str:
     text = _plain(table["caption"]).casefold()
-    return re.sub(r"\W*\b(?:continued|cont(?:inuation|'d|d)?)\b\W*$", "", text).strip(" .")
+    return re.sub(
+        r"[\s,;:(\[\u2013-]*\b(?:continued|cont(?:inuation|'d|d)?)\b[\s.)\]]*$", "", text
+    ).strip(" .")
 
 
 def _merge_continued_tables(blocks: list[dict[str, Any]], pages: list[int]) -> int:
@@ -1047,7 +1049,7 @@ def extract_text_pdf(
         }
         anchored_pages: set[int] = set()
         last_heading_level = 0
-        ordered = re.compile(r"^(\d+)[.)](?!\d)\s*(.+)$")
+        ordered = re.compile(r"^(\d+)(?:\)|\.(?!\d))\s*(.+)$")
         emitted_footnotes: set[str] = set()
         # A definition stays in the document unless a reference carries its text.
         held_definitions: list[tuple[str, dict[str, Any]]] = []

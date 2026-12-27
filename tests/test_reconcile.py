@@ -1,3 +1,4 @@
+import json
 from typing import Any
 
 import pytest
@@ -206,3 +207,52 @@ def test_hybrid_work_grows_with_the_document(monkeypatch: pytest.MonkeyPatch) ->
     result = reconcile_hybrid({"version": 1, "blocks": blocks}, {"version": 1, "blocks": changed})
     assert result["blocks"] == blocks
     assert calls <= 400
+
+
+def _label_blocks(*labels: str | None) -> list[dict[str, Any]]:
+    return [
+        {"type": "paragraph", "content": [{"type": "text", "text": label}]}
+        if label
+        else {"type": "page_break"}
+        for label in labels
+    ]
+
+
+def _reconcile_code(blocks: list[dict[str, Any]], language: str, text: str) -> list[dict[str, Any]]:
+    visual = {
+        "version": 1,
+        "blocks": [{"type": "code_block", "language": language, "text": text}],
+        "provenance": [{"block": 0, "page": 1, "bbox": [0, 0, 100, 40], "confidence": 0.9}],
+    }
+    return reconcile_hybrid({"version": 1, "blocks": blocks}, visual)["blocks"]
+
+
+def test_diagram_takes_no_more_labels_than_it_shows() -> None:
+    blocks = _label_blocks("Plan", "Plan", "Build")
+    result = _reconcile_code(blocks, "mermaid", "graph LR\nA[Plan] --> B[Build]")
+    assert result[0] == blocks[0]
+    assert [block["type"] for block in result] == ["paragraph", "code_block"]
+
+
+def test_diagram_does_not_cross_a_page_break() -> None:
+    blocks = _label_blocks("Plan", None, "Build")
+    assert _reconcile_code(blocks, "mermaid", "graph LR\nA[Plan] --> B[Build]") == blocks
+
+
+def _chart(*values: float) -> str:
+    dataset = {"label": "Sales", "data": values, "borderWidth": 3}
+    title = {"plugins": {"title": {"display": True, "text": "By month"}}}
+    data = {"labels": ["Jan", "Feb"], "datasets": [dataset]}
+    return json.dumps({"type": "bar", "data": data, "options": title})
+
+
+def test_chart_replaces_the_labels_and_values_it_shows() -> None:
+    blocks = _label_blocks("By month", "Sales", "Jan 10 Feb 20.5")
+    (block,) = _reconcile_code(blocks, "chart", _chart(10, 20.5))
+    assert block["language"] == "chart"
+
+
+@pytest.mark.parametrize("source", [_chart(10, 21.5), _chart(10, 20.5, 900), "{", "[]"])
+def test_chart_with_other_values_is_rejected(source: str) -> None:
+    blocks = _label_blocks("By month", "Sales", "Jan 10 Feb 20.5")
+    assert _reconcile_code(blocks, "chart", source) == blocks

@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import copy
+import json
 import re
 from bisect import bisect_left
 from collections import Counter
@@ -39,7 +40,7 @@ def _tokens(value: Any) -> Counter[str]:
     return Counter(re.findall(r"[\w$]+", _text(value)))
 
 
-_DIAGRAM_LANGUAGES = {"mermaid", "dot", "graphviz", "plantuml", "d2"}
+_DIAGRAM_LANGUAGES = {"chart", "mermaid", "dot", "graphviz", "plantuml", "d2"}
 _DIAGRAM_WORDS = {
     "box",
     "bt",
@@ -75,6 +76,40 @@ def _diagram_syntax(text: str) -> set[str]:
     return identifiers | {
         word for word in re.findall(r"\w+", text) if word.casefold() in _DIAGRAM_WORDS
     }
+
+
+def _leaves(value: Any) -> list[str]:
+    if isinstance(value, dict):
+        value = list(value.values())
+    if isinstance(value, list):
+        return [leaf for item in value for leaf in _leaves(item)]
+    return [value] if isinstance(value, str) else []
+
+
+def _chart_texts(value: Any) -> list[str]:
+    """Return the strings of all `text` options, such as titles."""
+    if isinstance(value, list):
+        return [text for item in value for text in _chart_texts(item)]
+    if not isinstance(value, dict):
+        return []
+    return [
+        text
+        for key, item in value.items()
+        for text in (_leaves(item) if key == "text" else _chart_texts(item))
+    ]
+
+
+def _chart_content(source: str) -> Counter[str]:
+    """Return the words and numbers a Chart.js document shows, without its configuration."""
+    try:
+        chart = json.loads(source, parse_float=str, parse_int=str)
+        data = chart["data"]
+        shown = _leaves(data.get("labels")) + _chart_texts(chart.get("options"))
+        for dataset in data["datasets"]:
+            shown += _leaves(dataset.get("label")) + _leaves(dataset.get("data"))
+    except (ValueError, KeyError, TypeError, AttributeError, RecursionError):
+        return Counter()
+    return _tokens(shown)
 
 
 def _provenance_by_block(document: dict[str, Any]) -> dict[int, dict[str, Any]]:
@@ -157,7 +192,8 @@ class _Baseline:
     def exact(self, candidate: dict[str, Any], cursor: int) -> tuple[int, int, Any] | None:
         text = _compact(candidate)
         groups = self.groups.get(self._key(text, 0, len(text)), []) if text else self.figures
-        for start, end in groups[bisect_left(groups, (cursor, 0)) :]:
+        for index in range(bisect_left(groups, (cursor, 0)), len(groups)):
+            start, end = groups[index]
             if text and not self.text.startswith(text, self.offsets[start]):
                 continue
             repair = _repair(self.blocks[start:end], candidate, True)
@@ -166,14 +202,18 @@ class _Baseline:
         return None
 
     def diagram(self, candidate: dict[str, Any], cursor: int) -> tuple[int, int, Any] | None:
-        """Match labels that a diagram connects; it may add syntax, never content."""
-        wanted = _tokens(candidate)
-        syntax = _diagram_syntax(_text(candidate))
+        """Match labels that a diagram or chart shows; it may add syntax, never content."""
+        source = _text(candidate)
+        if str(candidate.get("language", "")).casefold() == "chart":
+            wanted, syntax = _chart_content(source), set()
+        else:
+            wanted, syntax = _tokens(candidate), _diagram_syntax(source)
         for start in range(cursor, len(self.blocks)):
             found: Counter[str] = Counter()
             for end in range(start + 1, min(len(self.blocks), start + self.max_span) + 1):
                 found += self.tokens[end - 1]
-                if not self.tokens[end - 1] <= wanted or not found:
+                # A block without words, such as a page break, ends the search.
+                if not self.tokens[end - 1] or not found <= wanted:
                     break
                 if set(wanted) - set(found) <= syntax:
                     repair = _repair(self.blocks[start:end], candidate, False)

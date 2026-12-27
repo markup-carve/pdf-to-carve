@@ -5,6 +5,7 @@ from __future__ import annotations
 import ctypes
 import hashlib
 import json
+import os
 import re
 import statistics
 from pathlib import Path
@@ -28,6 +29,7 @@ def _page_links(page: pdfium.PdfPage) -> list[dict[str, Any]]:
             link = pdfium.raw.FPDFAnnot_GetLink(annotation)
             action = pdfium.raw.FPDFLink_GetAction(link) if link else None
             action_type = pdfium.raw.FPDFAction_GetType(action) if action else 0
+            destination = pdfium.raw.FPDFLink_GetDest(page.pdf.raw, link) if link else None
             url = None
             if action and action_type == pdfium.raw.PDFACTION_URI:
                 length = pdfium.raw.FPDFAction_GetURIPath(page.pdf.raw, action, None, 0)
@@ -37,8 +39,9 @@ def _page_links(page: pdfium.PdfPage) -> list[dict[str, Any]]:
                 if not pdfium.raw.FPDFAction_GetURIPath(page.pdf.raw, action, buffer, length):
                     continue
                 url = buffer.value.decode("utf-8", errors="replace")
-            elif action and action_type == pdfium.raw.PDFACTION_GOTO:
-                destination = pdfium.raw.FPDFAction_GetDest(page.pdf.raw, action)
+            elif destination or (action and action_type == pdfium.raw.PDFACTION_GOTO):
+                if not destination:
+                    destination = pdfium.raw.FPDFAction_GetDest(page.pdf.raw, action)
                 target = pdfium.raw.FPDFDest_GetDestPageIndex(page.pdf.raw, destination)
                 if target >= 0:
                     url = f"#page-{target + 1}"
@@ -301,39 +304,52 @@ def _visual_rows(items: list[dict[str, Any]], body_size: float) -> list[list[dic
     return rows
 
 
-def _furniture_key(row: list[dict[str, Any]], page_height: float) -> str | None:
+def _furniture_keys(
+    row: list[dict[str, Any]], page_height: float, body_size: float, page_index: int
+) -> set[str]:
+    """Return the texts a margin row may repeat as, one per number that could count pages."""
     top = min(item["bbox"][1] for item in row)
     bottom = max(item["bbox"][3] for item in row)
     if top > page_height * 0.12 and bottom < page_height * 0.88:
-        return None
-    text = " ".join(item["text"].strip() for item in row if item["text"].strip())
+        return set()
+    text = " ".join(item["text"].strip() for item in row if item["text"].strip()).casefold()
     if not text:
-        return None
-    normalized = re.sub(r"\b(?:page\s+)?\d+\b", "<page>", text.casefold()).strip()
+        return set()
     region = "top" if top <= page_height * 0.12 else "bottom"
-    return f"{region}:{normalized}"
+    keys = {f"{region}:{text}"}
+    heading_sized = max(item["size"] for item in row) >= body_size * 1.3
+    if heading_sized and not re.fullmatch(r"\W*(?:page\s+)?\d+(?:\s*(?:of|/)\s*\d+)?\W*", text):
+        return keys
+    # A page number keeps its distance to the page it stands on; other numbers do not.
+    for match in re.finditer(r"\b\d+\b", text):
+        offset = int(match.group()) - page_index
+        keys.add(f"{region}:{text[: match.start()]}<page{offset:+d}>{text[match.end() :]}")
+    return keys
 
 
 def _repeated_furniture(
-    rows_by_page: list[list[list[dict[str, Any]]]], page_heights: list[float]
+    rows_by_page: list[list[list[dict[str, Any]]]], page_heights: list[float], body_size: float
 ) -> set[str]:
     pages_by_key: dict[str, set[int]] = {}
     for page_index, rows in enumerate(rows_by_page):
         for row in rows:
-            if key := _furniture_key(row, page_heights[page_index]):
+            for key in _furniture_keys(row, page_heights[page_index], body_size, page_index):
                 pages_by_key.setdefault(key, set()).add(page_index)
     return {key for key, pages in pages_by_key.items() if len(pages) >= 2}
 
 
+_FOOTNOTE_DEFINITION = re.compile(r"^(\d{1,3})[.)]?\s+(.{3,})$")
+
+
 def _footnote_definitions(
-    rows: list[list[dict[str, Any]]], page_height: float, body_size: float
+    rows: list[list[dict[str, Any]]], page_height: float, body_size: float, referenced: set[str]
 ) -> tuple[dict[str, str], dict[str, set[int]]]:
     definitions = {}
     definition_rows: dict[str, set[int]] = {}
     for index, row in enumerate(rows):
         if len(row) != 1 or row[0]["bbox"][1] < page_height * 0.72:
             continue
-        match = re.match(r"^(\d{1,3})[.)]?\s+(.{3,})$", row[0]["text"].strip())
+        match = _FOOTNOTE_DEFINITION.match(row[0]["text"].strip())
         if match:
             parts = [match.group(2).strip()]
             rows_for_definition = {id(row)}
@@ -343,8 +359,10 @@ def _footnote_definitions(
                     break
                 following = following_row[0]
                 gap = following["bbox"][1] - previous["bbox"][3]
+                next_definition = _FOOTNOTE_DEFINITION.match(following["text"].strip())
                 if (
-                    gap < 0
+                    (next_definition and next_definition.group(1) in referenced)
+                    or gap < 0
                     or gap > body_size * 0.8
                     or abs(following["bbox"][0] - row[0]["bbox"][0]) > body_size * 2
                 ):
@@ -387,6 +405,7 @@ def _content(
     styled: bool = True,
     suppress_italic: bool = False,
     footnotes: dict[str, str] | None = None,
+    emitted: set[str] | None = None,
 ) -> list[dict[str, Any]]:
     if not styled:
         return [{"type": "text", "text": item["text"].strip()}]
@@ -432,6 +451,8 @@ def _content(
                     "type": "footnote",
                     "children": [{"type": "text", "text": footnotes[text.strip()]}],
                 }
+                if emitted is not None:
+                    emitted.add(text.strip())
             else:
                 node = {"type": kind, "children": [node]}
         elif run["italic"] and not suppress_italic:
@@ -448,6 +469,17 @@ def _content(
         if trailing:
             append({"type": "text", "text": trailing})
     return result
+
+
+def _without_prefix(item: dict[str, Any], length: int) -> dict[str, Any]:
+    """Drop leading characters from an item while keeping its remaining styled runs."""
+    runs = []
+    remaining = length
+    for run in item["runs"]:
+        if remaining < len(run["text"]):
+            runs.append({**run, "text": run["text"][remaining:]})
+        remaining = max(0, remaining - len(run["text"]))
+    return {**item, "text": item["text"][length:], "runs": runs}
 
 
 def _join_lines(first: dict[str, Any], following: dict[str, Any]) -> None:
@@ -608,12 +640,23 @@ def _inside(inner: list[float], outer: list[float], tolerance: float = 1.0) -> b
     )
 
 
+def _asset_source(target: Path, base: Path | None) -> str:
+    """Spell an asset path the way the output document has to refer to it."""
+    if base is not None:
+        try:
+            return Path(os.path.relpath(target, base)).as_posix()
+        except ValueError:  # Another Windows drive has no relative path.
+            return target.resolve().as_uri()
+    return f"{target.parent.name}/{target.name}"
+
+
 def _vector_figure_regions(
     page: pdfium.PdfPage,
     items: list[dict[str, Any]],
     body_size: float,
     output_dir: Path | None,
     page_number: int,
+    asset_base: Path | None = None,
 ) -> list[dict[str, Any]]:
     """Preserve obvious multi-part vector artwork as cropped local PNG figures."""
     if output_dir is None:
@@ -665,10 +708,19 @@ def _vector_figure_regions(
         result.append(
             {
                 "bbox": bounds,
-                "block": {"type": "figure", "src": f"{output_dir.name}/{target.name}", "alt": alt},
+                "block": {
+                    "type": "figure",
+                    "src": _asset_source(target, asset_base),
+                    "alt": alt,
+                },
             }
         )
     return result
+
+
+def _image_digest(image: Any) -> str:
+    # The bytes alone do not tell a 10 x 20 image from a 20 x 10 one.
+    return hashlib.sha256(f"{image.mode}:{image.size}:".encode() + image.tobytes()).hexdigest()
 
 
 def _raster_figure_regions(
@@ -676,6 +728,7 @@ def _raster_figure_regions(
     output_dir: Path | None,
     page_number: int,
     assets: dict[str, Path],
+    asset_base: Path | None = None,
 ) -> list[dict[str, Any]]:
     """Extract each placed raster object together with its document position."""
     if output_dir is None:
@@ -692,7 +745,7 @@ def _raster_figure_regions(
             image = bitmap.to_pil().convert("RGB")
         finally:
             bitmap.close()
-        digest = hashlib.sha256(image.tobytes()).hexdigest()
+        digest = _image_digest(image)
         target = assets.get(digest)
         if target is None:
             target = output_dir / f"page-{page_number}-raster-{figure_number}.png"
@@ -701,7 +754,11 @@ def _raster_figure_regions(
         result.append(
             {
                 "bbox": [left, height - top, right, height - bottom],
-                "block": {"type": "figure", "src": f"{output_dir.name}/{target.name}", "alt": ""},
+                "block": {
+                    "type": "figure",
+                    "src": _asset_source(target, asset_base),
+                    "alt": "",
+                },
             }
         )
     return result
@@ -778,15 +835,19 @@ def _contains_internal_link(value: Any) -> bool:
     )
 
 
-def _inference_provenance(
-    blocks: list[dict[str, Any]], first_page: int = 1
-) -> list[dict[str, Any]]:
-    result = []
+def _block_pages(blocks: list[dict[str, Any]], first_page: int) -> list[int]:
+    """Return the source page of every block, counting a break to the page it ends."""
+    pages = []
     page = first_page
-    for index, block in enumerate(blocks):
-        if block["type"] == "page_break":
-            page += 1
-            continue
+    for block in blocks:
+        pages.append(page)
+        page += block["type"] == "page_break"
+    return pages
+
+
+def _inference_provenance(blocks: list[dict[str, Any]], pages: list[int]) -> list[dict[str, Any]]:
+    result = []
+    for index, (block, page) in enumerate(zip(blocks, pages, strict=True)):
         warnings = []
         if block["type"] == "code_block" and block.get("language"):
             warnings.append("code language inferred from strongly identifying syntax")
@@ -818,7 +879,20 @@ def _inference_provenance(
     return result
 
 
-def _merge_continued_tables(blocks: list[dict[str, Any]]) -> int:
+def _plain(nodes: list[dict[str, Any]]) -> str:
+    return "".join(node.get("text", "") + _plain(node.get("children", [])) for node in nodes)
+
+
+def _caption_key(table: dict[str, Any]) -> str:
+    text = _plain(table["caption"]).casefold()
+    return re.sub(
+        r"[\s,;:|/(\[\u00b7\u2013\u2014-]*\b(?:continued|cont(?:inuation|'d|d)?)\b[\s.)\]]*$",
+        "",
+        text,
+    ).strip(" .")
+
+
+def _merge_continued_tables(blocks: list[dict[str, Any]], pages: list[int]) -> int:
     merged = 0
     index = 0
     while index + 2 < len(blocks):
@@ -828,11 +902,17 @@ def _merge_continued_tables(blocks: list[dict[str, Any]]) -> int:
             and boundary["type"] == "page_break"
             and first["headers"] == following["headers"]
             and first.get("alignments") == following.get("alignments")
+            and (
+                "caption" not in first
+                or "caption" not in following
+                or _caption_key(first) == _caption_key(following)
+            )
         ):
             first["rows"].extend(following["rows"])
             if "caption" not in first and "caption" in following:
                 first["caption"] = following["caption"]
             del blocks[index + 1 : index + 3]
+            del pages[index + 1 : index + 3]
             merged += 1
             continue
         index += 1
@@ -854,6 +934,20 @@ def _anchor_unheaded_target_pages(
         ):
             block["id"] = f"page-{page}"
             anchored_pages.add(page)
+
+
+def _drop_unanchored_links(value: Any, urls: set[str]) -> int:
+    """Replace links to pages without an anchor by their content."""
+    if isinstance(value, dict):
+        return sum(_drop_unanchored_links(entry, urls) for entry in value.values())
+    if not isinstance(value, list) or not urls:
+        return 0
+    dropped = sum(_drop_unanchored_links(entry, urls) for entry in value)
+    for index in range(len(value) - 1, -1, -1):
+        if isinstance(value[index], dict) and value[index].get("url") in urls:
+            value[index : index + 1] = value[index]["children"]
+            dropped += 1
+    return dropped
 
 
 def _unordered_list_height(
@@ -884,7 +978,11 @@ def _unordered_list_height(
 
 
 def extract_text_pdf(
-    path: Path, start: int = 1, end: int | None = None, assets_dir: Path | None = None
+    path: Path,
+    start: int = 1,
+    end: int | None = None,
+    assets_dir: Path | None = None,
+    asset_base: Path | None = None,
 ) -> dict[str, Any]:
     document = pdfium.PdfDocument(path)
     try:
@@ -904,12 +1002,12 @@ def extract_text_pdf(
         all_rows = [_visual_rows(page, body_size) for page in objects]
         paths_by_page = [_page_paths(document[number]) for number in pages]
         page_heights = [document[number].get_height() for number in pages]
-        repeated_furniture = _repeated_furniture(all_rows, page_heights)
+        repeated_furniture = _repeated_furniture(all_rows, page_heights, body_size)
+        referenced_footnotes = {label for page in objects for label in _footnote_references(page)}
         page_footnotes = [
-            _footnote_definitions(rows, page_heights[index], body_size)
+            _footnote_definitions(rows, page_heights[index], body_size, referenced_footnotes)
             for index, rows in enumerate(all_rows)
         ]
-        referenced_footnotes = {label for page in objects for label in _footnote_references(page)}
         footnote_counts: dict[str, int] = {}
         for definitions, _ in page_footnotes:
             for label in definitions:
@@ -929,9 +1027,16 @@ def extract_text_pdf(
         figure_regions = [
             sorted(
                 _vector_figure_regions(
-                    document[number], objects[index], body_size, assets_dir, number + 1
+                    document[number],
+                    objects[index],
+                    body_size,
+                    assets_dir,
+                    number + 1,
+                    asset_base,
                 )
-                + _raster_figure_regions(document[number], assets_dir, number + 1, raster_assets),
+                + _raster_figure_regions(
+                    document[number], assets_dir, number + 1, raster_assets, asset_base
+                ),
                 key=lambda region: (region["bbox"][1], region["bbox"][0]),
             )
             for index, number in enumerate(pages)
@@ -946,7 +1051,10 @@ def extract_text_pdf(
         }
         anchored_pages: set[int] = set()
         last_heading_level = 0
-        ordered = re.compile(r"^(\d+)[.)]\s*(.+)$")
+        ordered = re.compile(r"^(\d+)(?:\)|\.(?!\d))\s*(.+)$")
+        emitted_footnotes: set[str] = set()
+        # A definition stays in the document unless a reference carries its text.
+        held_definitions: list[tuple[str, dict[str, Any]]] = []
         for page_index, rows in enumerate(all_rows):
             if page_index:
                 blocks.append({"type": "page_break"})
@@ -962,7 +1070,7 @@ def extract_text_pdf(
             emitted_figures: set[int] = set()
             footnotes = document_footnotes
             footnote_rows = {
-                row
+                row: label
                 for label, rows_for_definition in page_footnotes[page_index][1].items()
                 if label in document_footnotes
                 for row in rows_for_definition
@@ -970,7 +1078,16 @@ def extract_text_pdf(
             caption_rows = _attach_figure_captions(figure_regions[page_index], rows, body_size)
             while index < len(rows):
                 row = rows[index]
-                if id(row) in caption_rows or id(row) in footnote_rows:
+                if id(row) in caption_rows:
+                    index += 1
+                    continue
+                if label := footnote_rows.get(id(row)):
+                    if held_definitions and held_definitions[-1][0] == label:
+                        held_definitions[-1][1]["content"].append({"type": "text", "text": " "})
+                    else:
+                        blocks.append({"type": "paragraph", "content": []})
+                        held_definitions.append((label, blocks[-1]))
+                    held_definitions[-1][1]["content"].extend(_content(row[0]))
                     index += 1
                     continue
                 row_top = min(item["bbox"][1] for item in row)
@@ -978,7 +1095,9 @@ def extract_text_pdf(
                     if figure_index not in emitted_figures and region["bbox"][3] < row_top:
                         blocks.append(region["block"])
                         emitted_figures.add(figure_index)
-                if _furniture_key(row, page_heights[page_index]) in repeated_furniture:
+                if repeated_furniture & _furniture_keys(
+                    row, page_heights[page_index], body_size, page_index
+                ):
                     index += 1
                     continue
                 figure = next(
@@ -1004,7 +1123,10 @@ def extract_text_pdf(
                         "headers": [_content(item, styled=False) for item in table_rows[0]],
                         "alignments": _table_alignments(table_rows, body_size),
                         "rows": [
-                            [_content(item, footnotes=footnotes) for item in table_row]
+                            [
+                                _content(item, footnotes=footnotes, emitted=emitted_footnotes)
+                                for item in table_row
+                            ]
                             for table_row in table_rows[1:]
                         ],
                     }
@@ -1029,10 +1151,14 @@ def extract_text_pdf(
                     index += table_height
                     continue
                 if len(row) != 1:
-                    value = " ".join(item["text"] for item in row)
-                    blocks.append(
-                        {"type": "paragraph", "content": [{"type": "text", "text": value}]}
-                    )
+                    content: list[dict[str, Any]] = []
+                    for item in row:
+                        if content:
+                            content.append({"type": "text", "text": " "})
+                        content.extend(
+                            _content(item, footnotes=footnotes, emitted=emitted_footnotes)
+                        )
+                    blocks.append({"type": "paragraph", "content": content})
                     index += 1
                     continue
                 item = row[0]
@@ -1059,7 +1185,13 @@ def extract_text_pdf(
                             "type": "list",
                             "ordered": False,
                             "items": [
-                                {"content": _content(rows[row_index][0], footnotes=footnotes)}
+                                {
+                                    "content": _content(
+                                        rows[row_index][0],
+                                        footnotes=footnotes,
+                                        emitted=emitted_footnotes,
+                                    )
+                                }
                                 for row_index in range(index, index + unordered_height)
                             ],
                         }
@@ -1067,16 +1199,14 @@ def extract_text_pdf(
                     index += unordered_height
                     continue
                 match = ordered.match(item["text"])
-                if match:
+                if match and int(match.group(1)):
                     items = []
                     expected = int(match.group(1))
                     while index < len(rows) and len(rows[index]) == 1:
                         candidate = ordered.match(rows[index][0]["text"])
                         if candidate is None or int(candidate.group(1)) != expected:
                             break
-                        items.append(
-                            {"content": [{"type": "text", "text": candidate.group(2).strip()}]}
-                        )
+                        items.append(_without_prefix(rows[index][0], candidate.start(2)))
                         expected += 1
                         index += 1
                     if len(items) >= 2:
@@ -1085,7 +1215,14 @@ def extract_text_pdf(
                                 "type": "list",
                                 "ordered": True,
                                 "start": int(match.group(1)),
-                                "items": items,
+                                "items": [
+                                    {
+                                        "content": _content(
+                                            entry, footnotes=footnotes, emitted=emitted_footnotes
+                                        )
+                                    }
+                                    for entry in items
+                                ],
                             }
                         )
                         continue
@@ -1132,18 +1269,31 @@ def extract_text_pdf(
                 blocks.append(
                     {
                         "type": "quote" if is_quote else "paragraph",
-                        "content": _content(item, suppress_italic=is_quote, footnotes=footnotes),
+                        "content": _content(
+                            item,
+                            suppress_italic=is_quote,
+                            footnotes=footnotes,
+                            emitted=emitted_footnotes,
+                        ),
                     }
                 )
                 index += 1
             for figure_index, region in enumerate(figure_regions[page_index]):
                 if figure_index not in emitted_figures:
                     blocks.append(region["block"])
+        emitted_definitions = {
+            id(block) for label, block in held_definitions if label in emitted_footnotes
+        }
+        blocks = [block for block in blocks if id(block) not in emitted_definitions]
         _anchor_unheaded_target_pages(blocks, target_pages, anchored_pages, pages[0] + 1)
-        merged_tables = _merge_continued_tables(blocks)
+        unanchored_links = _drop_unanchored_links(
+            blocks, {f"#page-{page}" for page in target_pages - anchored_pages}
+        )
+        block_pages = _block_pages(blocks, pages[0] + 1)
+        merged_tables = _merge_continued_tables(blocks, block_pages)
         metadata = document.get_metadata_dict()
         result: dict[str, Any] = {"version": 1, "blocks": blocks}
-        provenance = _inference_provenance(blocks, pages[0] + 1)
+        provenance = _inference_provenance(blocks, block_pages)
         if provenance:
             result["provenance"] = provenance
         diagnostics = []
@@ -1161,6 +1311,11 @@ def extract_text_pdf(
             diagnostics.append(
                 f"dropped {dropped_internal_links} internal link run(s) whose destination "
                 "was outside the selected page range"
+            )
+        if unanchored_links:
+            diagnostics.append(
+                f"dropped {unanchored_links} internal link run(s) whose destination page has no "
+                "heading, paragraph or figure to anchor"
             )
         if diagnostics:
             result["diagnostics"] = diagnostics
@@ -1254,8 +1409,7 @@ def extract_embedded_images(
                     image = bitmap.to_pil().convert("RGB")
                 finally:
                     bitmap.close()
-                blob = image.tobytes()
-                digest = hashlib.sha256(blob).hexdigest()
+                digest = _image_digest(image)
                 if digest in seen:
                     continue
                 seen.add(digest)

@@ -143,6 +143,12 @@ class ConversionResult:
             for warning in entry.warnings
             if warning != HUMAN_CORRECTED_WARNING
         )
+        findings += tuple(
+            MigrationDiagnostic(
+                "table-row-merge-lost", message, "warning", "degraded", "exact", f"/blocks/{index}"
+            )
+            for index, message in _lost_row_merges(self.document)
+        )
         return MigrationReport(2, self.source_format, findings)
 
 
@@ -202,8 +208,25 @@ def _baseline_prompt(document: dict[str, Any], max_bytes: int = 60_000) -> str:
     return encoded
 
 
+def _lost_row_merges(document: Document) -> list[tuple[int, str]]:
+    """Name the table cells whose row merge Carve cannot spell beside their column merge."""
+    return [
+        (
+            index,
+            f"row {y} merges {cell['colspan']} columns and {cell['rowspan']} rows; "
+            "only the column merge is kept",
+        )
+        for index, block in enumerate(document.blocks)
+        if block.type == "table"
+        for y, row in enumerate(block.data["rows"], 1)
+        for cell in row
+        if cell["rowspan"] > 1 and cell["colspan"] > 1
+    ]
+
+
 def _document_warnings(document: Document) -> tuple[str, ...]:
     warnings = list(document.diagnostics)
+    warnings.extend(f"block {index}: {message}" for index, message in _lost_row_merges(document))
     warnings.extend(
         f"block {entry.block}: {warning}"
         for entry in document.provenance
@@ -428,9 +451,12 @@ def convert(path: Path, options: ConversionOptions | None = None) -> ConversionR
                     "confidence, and warnings."
                 )
             cache = JsonCache(options.cache_dir) if options.cache_dir else None
+            endpoint = options.base_url.rstrip("/") if options.provider == "openai" else ""
+            if endpoint == ConversionOptions.base_url:
+                endpoint = ""
             key = cache_key(
                 files=images,
-                model=f"{options.provider}:{model}",
+                model=f"{options.provider}:{model}{endpoint and '@' + endpoint}",
                 prompt=f"{SYSTEM_PROMPT}\n{context or ''}",
             )
             raw = cache.get(key) if cache and options.use_cache else None

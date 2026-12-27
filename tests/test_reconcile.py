@@ -1,3 +1,9 @@
+import json
+from typing import Any
+
+import pytest
+
+from pdf_to_carve import reconcile
 from pdf_to_carve.reconcile import reconcile_hybrid
 
 
@@ -121,3 +127,184 @@ def test_hybrid_remaps_and_combines_provenance_after_structural_repair() -> None
     assert [entry["block"] for entry in result["provenance"]] == [0, 1]
     assert result["provenance"][1]["page"] == 2
     assert "first evidence" in result["provenance"][0]["warnings"]
+
+
+def _hybrid(baseline: list[dict[str, Any]], visual: dict[str, Any]) -> list[dict[str, Any]]:
+    """Reconcile one confident visual block against a baseline."""
+    provenance = [{"block": 0, "page": 1, "bbox": [0, 0, 100, 40], "confidence": 0.9}]
+    return reconcile_hybrid(
+        {"version": 1, "blocks": baseline},
+        {"version": 1, "blocks": [visual], "provenance": provenance},
+    )["blocks"]
+
+
+@pytest.mark.parametrize(
+    "visual",
+    [
+        {"type": "code_block", "text": "Balance 10 + 900"},
+        {"type": "code_block", "text": "Balance[Balance 10] --> 900", "language": "mermaid"},
+        {"type": "code_block", "text": "A[Balance 10] --> B[Profit]", "language": "mermaid"},
+        {"type": "figure", "src": "x.png", "alt": "", "caption": text("Balance 10 and 900")},
+        {"type": "quote", "content": text("balance 10")},
+    ],
+)
+def test_hybrid_rejects_content_the_pdf_does_not_state(visual: dict[str, Any]) -> None:
+    baseline = [{"type": "paragraph", "content": text("Balance 10")}]
+    assert _hybrid(baseline, visual) == baseline
+
+
+def test_hybrid_accepts_a_diagram_of_several_labels() -> None:
+    baseline = [
+        {"type": "paragraph", "content": text(label)} for label in ("Intro", "Plan", "Build it")
+    ]
+    diagram = {
+        "type": "code_block",
+        "language": "mermaid",
+        "text": "flowchart LR\n  A[Plan] --> B[Build it]",
+    }
+    assert _hybrid(baseline, diagram) == [baseline[0], diagram]
+
+
+def test_hybrid_compares_code_case_sensitively() -> None:
+    baseline = [{"type": "code_block", "text": "return userID"}]
+    assert _hybrid(baseline, {"type": "code_block", "text": "return userid"}) == baseline
+
+
+@pytest.mark.parametrize("alt", ["Original", ""])
+def test_hybrid_keeps_an_extracted_figure(alt: str) -> None:
+    baseline = [
+        {"type": "figure", "src": "assets/real.png", "alt": alt},
+        {"type": "paragraph", "content": text("Plan")},
+    ]
+    code = {"type": "code_block", "text": "Plan --> Plan", "language": "mermaid"}
+    assert _hybrid(baseline, code)[0] == baseline[0]
+    figure = {"type": "figure", "src": "guess.png", "alt": "A red square"}
+    assert _hybrid(baseline, figure)[0] == {**figure, "src": "assets/real.png"}
+
+
+def test_hybrid_keeps_a_page_break_beside_a_repair() -> None:
+    baseline = [
+        {"type": "paragraph", "content": text("Before")},
+        {"type": "page_break"},
+        {"type": "paragraph", "content": text("One")},
+    ]
+    quote = {"type": "quote", "content": text("One")}
+    assert _hybrid(baseline, quote) == [*baseline[:2], quote]
+
+
+def test_hybrid_work_grows_with_the_document(monkeypatch: pytest.MonkeyPatch) -> None:
+    calls = 0
+    compact = reconcile._compact
+
+    def counted(value: Any) -> str:
+        nonlocal calls
+        calls += 1
+        return compact(value)
+
+    monkeypatch.setattr(reconcile, "_compact", counted)
+    blocks = [{"type": "paragraph", "content": text(f"Line {index}")} for index in range(100)]
+    changed = [{"type": "paragraph", "content": text(f"Line {index}.")} for index in range(100)]
+    result = reconcile_hybrid({"version": 1, "blocks": blocks}, {"version": 1, "blocks": changed})
+    assert result["blocks"] == blocks
+    assert calls <= 400
+
+
+def _label_blocks(*labels: str | None) -> list[dict[str, Any]]:
+    return [
+        {"type": "paragraph", "content": [{"type": "text", "text": label}]}
+        if label
+        else {"type": "page_break"}
+        for label in labels
+    ]
+
+
+def _reconcile_code(blocks: list[dict[str, Any]], language: str, text: str) -> list[dict[str, Any]]:
+    visual = {
+        "version": 1,
+        "blocks": [{"type": "code_block", "language": language, "text": text}],
+        "provenance": [{"block": 0, "page": 1, "bbox": [0, 0, 100, 40], "confidence": 0.9}],
+    }
+    return reconcile_hybrid({"version": 1, "blocks": blocks}, visual)["blocks"]
+
+
+def test_diagram_takes_no_more_labels_than_it_shows() -> None:
+    blocks = _label_blocks("Plan", "Plan", "Build")
+    result = _reconcile_code(blocks, "mermaid", "graph LR\nA[Plan] --> B[Build]")
+    assert result[0] == blocks[0]
+    assert [block["type"] for block in result] == ["paragraph", "code_block"]
+
+
+def test_diagram_does_not_cross_a_page_break() -> None:
+    blocks = _label_blocks("Plan", None, "Build")
+    assert _reconcile_code(blocks, "mermaid", "graph LR\nA[Plan] --> B[Build]") == blocks
+
+
+def _chart(*values: float) -> str:
+    dataset = {"label": "Sales", "data": values, "borderWidth": 3}
+    title = {"plugins": {"title": {"display": True, "text": "By month"}}}
+    data = {"labels": ["Jan", "Feb"], "datasets": [dataset]}
+    return json.dumps({"type": "bar", "data": data, "options": title})
+
+
+def test_chart_replaces_the_labels_and_values_it_shows() -> None:
+    blocks = _label_blocks("By month", "Sales", "Jan 10 Feb 20.5")
+    (block,) = _reconcile_code(blocks, "chart", _chart(10, 20.5))
+    assert block["language"] == "chart"
+
+
+def test_hidden_chart_title_stays_text() -> None:
+    blocks = _label_blocks("By month", "Sales", "Jan 10 Feb 20.5")
+    source = _chart(10, 20.5).replace('"display": true', '"display": false')
+    result = _reconcile_code(blocks, "chart", source)
+    assert result[0] == blocks[0]
+    assert [block["type"] for block in result] == ["paragraph", "code_block"]
+
+
+@pytest.mark.parametrize(
+    ("text", "labels", "values"),
+    [
+        ("1 10 2 1", ["1", "2"], [1, 10]),
+        ("Jan -.5 Feb 20.5", ["Jan", "Feb"], [5, 20.5]),
+        ("Jan (10) Feb 20.5", ["Jan", "Feb"], [10, 20.5]),
+        ("Jan -10 Feb 20", ["Jan", "Feb"], ["\N{MINUS SIGN}10", 20]),
+        ("Jan \N{FULLWIDTH DIGIT ONE}", ["Jan"], ["\N{FULLWIDTH DIGIT ONE}"]),
+        ("\N{VULGAR FRACTION ONE HALF} 1", ["\N{VULGAR FRACTION ONE HALF}"], [1]),
+    ],
+)
+def test_chart_with_unclear_numbers_is_rejected(
+    text: str, labels: list[str], values: list[Any]
+) -> None:
+    blocks = _label_blocks(text)
+    data = {"labels": labels, "datasets": [{"data": values}]}
+    source = json.dumps({"type": "bar", "data": data})
+    assert _reconcile_code(blocks, "chart", source) == blocks
+
+
+@pytest.mark.parametrize("text", ["Jan \N{MINUS SIGN}10 Feb 20.5", "Jan Feb -10 20.5"])
+def test_chart_matches_the_usual_orders_and_minus_signs(text: str) -> None:
+    (block,) = _reconcile_code(_label_blocks("By month", "Sales", text), "chart", _chart(-10, 20.5))
+    assert block["language"] == "chart"
+
+
+def test_chart_needs_every_repeated_value() -> None:
+    blocks = _label_blocks("By month", "Sales", "Jan 10 Feb")
+    assert _reconcile_code(blocks, "chart", _chart(10, 10)) == blocks
+
+
+@pytest.mark.parametrize(
+    "source",
+    [
+        _chart(10, 21.5),
+        _chart(10, 20.5, 900),
+        _chart(-10, 20.5),
+        _chart(20.5, 10),
+        _chart(10, 20.5).replace('"type": "bar", ', ""),
+        "{",
+        "[]",
+        '{"type": "bar", "data": {"labels": ["Sales"], "datasets": {}}}',
+        '{"type": "bar", "data": {"datasets": [{"label": "Sales", "data": {"Jan": 10}}]}}',
+    ],
+)
+def test_chart_with_other_values_is_rejected(source: str) -> None:
+    blocks = _label_blocks("By month", "Sales", "Jan 10 Feb 20.5")
+    assert _reconcile_code(blocks, "chart", source) == blocks

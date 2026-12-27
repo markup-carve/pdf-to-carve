@@ -113,6 +113,37 @@ def test_invalid_documents_fail_closed(raw: object, message: str) -> None:
         Document.from_json(raw)
 
 
+@pytest.mark.parametrize(
+    ("raw", "message"),
+    [
+        ({"version": True, "blocks": []}, "version must be 1"),
+        (
+            {
+                "version": 1,
+                "blocks": [{"type": "table", "headers": [[]], "rows": [], "alignments": [{}]}],
+            },
+            "alignments entries must be",
+        ),
+        (
+            {
+                "version": 1,
+                "blocks": [
+                    {
+                        "type": "table",
+                        "headers": [[]],
+                        "rows": [[{"content": [], "rowspan": 2}]],
+                    }
+                ],
+            },
+            "rows end inside the row span",
+        ),
+    ],
+)
+def test_loose_documents_fail_closed(raw: object, message: str) -> None:
+    with pytest.raises(DocumentError, match=message):
+        Document.from_json(raw)
+
+
 def test_spanning_table_round_trips_public_json() -> None:
     raw = {
         "version": 1,

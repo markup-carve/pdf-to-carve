@@ -160,6 +160,8 @@ def _validate_table_grid(rows: list[list[dict[str, Any]]], width: int, path: str
             missing = sum(not column for column in active)
             raise DocumentError(f"{path}[{y}] leaves {missing} grid column(s) unaccounted for")
         occupied = [max(0, remaining - 1) for remaining in occupied]
+    if any(occupied):
+        raise DocumentError(f"{path} end inside the row span of a cell")
 
 
 @dataclass(frozen=True)
@@ -268,7 +270,7 @@ class Block:
                 alignments = obj["alignments"]
                 if not isinstance(alignments, list) or len(alignments) != len(headers):
                     raise DocumentError(f"{path}.alignments must have one entry per column")
-                if any(value not in {"left", "right", "center"} for value in alignments):
+                if any(value not in ("left", "right", "center") for value in alignments):
                     raise DocumentError(f"{path}.alignments entries must be left, right, or center")
                 data["alignments"] = tuple(alignments)
             if "caption" in obj:
@@ -377,7 +379,7 @@ class Document:
             {"version", "title", "author", "language", "blocks", "provenance", "diagnostics"},
             "document",
         )
-        if obj.get("version") != 1:
+        if obj.get("version") != 1 or isinstance(obj["version"], bool):
             raise DocumentError("document.version must be 1")
         raw_blocks = obj.get("blocks")
         if not isinstance(raw_blocks, list):

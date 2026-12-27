@@ -217,6 +217,8 @@ escaping. The contract can evolve by adding a new version.
 - `--assets-dir` extracts and deduplicates embedded raster images. The PDFium
   text path additionally crops clear multi-part vector figures; ambiguous figure
   regions and exact provider-placeholder matching remain manual review steps.
+  Image references are written relative to the folder of the `-o` file, or to
+  the current folder without `-o`.
 - Very large PDFs may exceed a provider's request limits. Select a page range.
 - PDF content is untrusted input. Review converted documents before publishing.
 

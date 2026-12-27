@@ -1,5 +1,6 @@
 import json
 from pathlib import Path
+from typing import Any
 from unittest.mock import patch
 
 import pymupdf
@@ -94,6 +95,24 @@ def test_hybrid_supplies_positioned_text_and_reuses_cache(tmp_path: Path) -> Non
     assert transcribe.call_count == 1
     assert "searchable evidence" in transcribe.call_args.kwargs["context"]
     assert "TRUSTED TEXT-MODE BASELINE JSON" in transcribe.call_args.kwargs["context"]
+
+
+def test_cache_separates_endpoints(tmp_path: Path) -> None:
+    image = tmp_path / "page.png"
+    image.write_bytes(b"image")
+    asked = []
+
+    def transcribe(*_args: Any, base_url: str, **_kwargs: Any) -> dict[str, Any]:
+        asked.append(base_url)
+        return EMPTY
+
+    with patch("pdf_to_carve.pipeline.transcribe_images", side_effect=transcribe):
+        for url in ("https://a.invalid/v1", "https://b.invalid/v1", "https://a.invalid/v1/"):
+            options = ConversionOptions(
+                mode="vision", api_key="x", base_url=url, cache_dir=tmp_path / "cache"
+            )
+            convert(image, options)
+    assert asked == ["https://a.invalid/v1", "https://b.invalid/v1"]
 
 
 def test_hybrid_keeps_deterministic_wording_when_visual_output_changes_it(tmp_path: Path) -> None:

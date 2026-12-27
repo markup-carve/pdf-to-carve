@@ -9,16 +9,26 @@ from urllib.parse import quote
 from .model import HUMAN_CORRECTED_WARNING, Block, Document, Inline
 
 _PUNCTUATION = re.compile(r"[\\/*~{}<>`#\[]")
-_LINK = re.compile(r"\[[^\]\n]+\]\([^\n)]*\)")
-_REFERENCE = re.compile(r"\[[^\]\n]+\]\[[^\]\n]+\]")
-_INLINE_NOTE = re.compile(r"\^\[[^\]\n]+\]")
-_NOTE_REFERENCE = re.compile(r"\[\^[^\]\n]+\]")
-_BLOCK_START = re.compile(r"^(?:[-+>:] |:: |\||:::)")
+_LINK = re.compile(r"\[[^\]\n]*\]\([^\n)]*\)")
+_REFERENCE = re.compile(r"\[[^\]\n]+\]\[[^\]\n]*\]")
+_INLINE_NOTE = re.compile(r"\^\[")
+_NOTE_REFERENCE = re.compile(r"\[\^")
+_EXTENSION = re.compile(r":(?=[A-Za-z][\w-]*\[)")
+# A run of dashes, an ellipsis, `+-` or `!=` is a typographic sign unless escaped.
+_SMART_RUN = re.compile(r"-(?=-)|(?<=-)-|\.(?=\.\.)|\+(?=-)|!(?==)")
+_JOINS = {
+    "link": re.compile(r"(?:[!^\]]|:[A-Za-z][\w-]*)$"),
+    "code": re.compile(r"[$!]$"),
+    "footnote": re.compile(r"\[$"),
+}
+_LINK_DEFINITION = re.compile(r"^\[(?:\\.|[^\]\\])*\]:")
+_TASK_MARKER = re.compile(r"^\[[ xX_/!>?-]\](?= |$)")
+_BLOCK_START = re.compile(r"^(?:[-+>:.] |:: |\||:::)")
 _ORDERED_BLOCK_START = re.compile(r"^([A-Za-z0-9]+)([.)]) ")
 _URL_SAFE = "/:#?&=@[]!$'*+,;%-._~"
 
 
-def _escape(text: str) -> str:
+def _escape(text: str, *, bracketed: bool = False) -> str:
     # In 0.2, bare `_` and `=` are text. Brackets need protection only when
     # they form complete link, reference, or footnote syntax. Record positions
     # first so an overlapping footnote/link opener is escaped only once.
@@ -37,7 +47,24 @@ def _escape(text: str) -> str:
         ),
         text,
     )
+    if bracketed:
+        # A link label or a note ends at the first loose bracket in its text.
+        escaped = re.sub(r"(\\.)|[\[\]]", lambda m: m.group(1) or "\\" + m.group(), escaped)
+        if escaped.startswith("^"):
+            escaped = "\\" + escaped
+    escaped = _SMART_RUN.sub(r"\\\g<0>", _EXTENSION.sub(r"\\:", escaped))
     return escaped.replace("%%", r"\%%")
+
+
+def _escape_before(text: str, following: Inline | None) -> str:
+    """Escape a final character the next node's opener would otherwise join."""
+    match = _JOINS[following.type].search(text) if following and following.type in _JOINS else None
+    if match is None:
+        return text
+    before = text[: match.start()]
+    if (len(before) - len(before.rstrip("\\"))) % 2:
+        return text
+    return f"{before}\\{match.group()}"
 
 
 def _merge_text_nodes(nodes: tuple[Inline, ...]) -> tuple[Inline, ...]:
@@ -50,6 +77,9 @@ def _merge_text_nodes(nodes: tuple[Inline, ...]) -> tuple[Inline, ...]:
             and not (merged[-1].text.endswith("%") and node.text.startswith("%"))
         ):
             merged[-1] = Inline("text", text=merged[-1].text + node.text)
+        elif node.type == "code" and merged and merged[-1].type == "code":
+            # Touching code spans read as one span with backticks inside.
+            merged[-1] = Inline("code", text=merged[-1].text + node.text)
         else:
             merged.append(node)
     return tuple(merged)
@@ -83,7 +113,7 @@ def _escape_block_start(text: str) -> str:
 
     Applies wherever the text begins a line: a paragraph, a list item after its
     marker, a quote line, an admonition body. A lone `+` there is a continuation
-    marker, and `\\---` would still render an en dash, so each dash is escaped.
+    marker.
     """
     # Indentation does not stop a block opener, so test what follows it.
     body = text.lstrip(" \t")
@@ -91,10 +121,6 @@ def _escape_block_start(text: str) -> str:
         return text[: len(text) - len(body)] + _escape_block_start(body)
     if text == "+":
         return "\\+"
-    # `---yaml` and `--- x` open a typed metadata block, so any leading run counts.
-    dashes = re.match(r"-{3,}", text)
-    if dashes:
-        return dashes.group().replace("-", "\\-") + text[dashes.end() :]
     if re.match(r"^=+ ", text):
         return f"\\{text}"
     if _BLOCK_START.match(text) or text == ":::":
@@ -103,14 +129,19 @@ def _escape_block_start(text: str) -> str:
 
 
 def _inline(
-    nodes: tuple[Inline, ...], *, table: bool = False, active_marks: frozenset[str] = frozenset()
+    nodes: tuple[Inline, ...],
+    *,
+    table: bool = False,
+    active_marks: frozenset[str] = frozenset(),
+    bracketed: bool = False,
 ) -> str:
     nodes = _merge_text_nodes(nodes)
     out = []
     previous_text_ends_percent = False
     for index, node in enumerate(nodes):
+        following = nodes[index + 1] if index + 1 < len(nodes) else None
         if node.type == "text":
-            value = _escape(node.text)
+            value = _escape_before(_escape(node.text, bracketed=bracketed), following)
             if previous_text_ends_percent and node.text.startswith("%"):
                 value = "\\" + value
             if table:
@@ -121,15 +152,19 @@ def _inline(
             value = f"${_code_span(node.text)}"
         elif node.type == "link":
             url = _escape_url(node.url) if node.url else ""
-            value = f"[{_inline(node.children, table=table, active_marks=active_marks)}]({url})"
+            label = _inline(node.children, table=table, active_marks=active_marks, bracketed=True)
+            value = f"[{label}]({url})"
         elif node.type == "substitute":
             # Carve 0.2 has no substitution arrow: a deletion followed by an
             # insertion is the spelling (U-069).
-            old = _inline(node.children, table=table, active_marks=active_marks | {"delete"})
-            new = _inline(node.replacement, table=table, active_marks=active_marks | {"insert"})
+            old, new = (
+                _inline(part, table=table, active_marks=active_marks | {mark}, bracketed=bracketed)
+                for part, mark in ((node.children, "delete"), (node.replacement, "insert"))
+            )
             value = f"{{-{old}-}}{{+{new}+}}"
         elif node.type == "footnote":
-            value = f"^[{_inline(node.children, table=table, active_marks=active_marks)}]"
+            note = _inline(node.children, table=table, active_marks=active_marks, bracketed=True)
+            value = f"^[{note}]"
         else:
             marks = {
                 # Braces force these marks regardless of whitespace or adjacent
@@ -146,22 +181,23 @@ def _inline(
                 "delete": ("{-", "-}"),
             }
             opening, closing = marks[node.type]
-            children = _inline(node.children, table=table, active_marks=active_marks | {node.type})
+            children = _inline(
+                node.children,
+                table=table,
+                active_marks=active_marks | {node.type},
+                bracketed=bracketed,
+            )
             previous = out[-1][-1] if out and out[-1] else ""
-            following = nodes[index + 1] if index + 1 < len(nodes) else None
             next_character = (
                 following.text[0]
                 if following is not None and following.type == "text" and following.text
                 else ""
             )
-            safe_boundaries = table or (
-                (not previous or not previous.isalnum())
-                and (
-                    following is None
-                    or (
-                        following.type == "text"
-                        and (not next_character or not next_character.isalnum())
-                    )
+            safe_boundaries = (not previous or not previous.isalnum()) and (
+                following is None
+                or (
+                    following.type == "text"
+                    and (not next_character or not next_character.isalnum())
                 )
             )
             # Only strong and emphasis keep a bare form in Carve 0.2; bare
@@ -191,14 +227,18 @@ def _code_span(text: str) -> str:
     text = text.replace("\r", "").replace("\n", " ")
     ticks = "`" * (max((len(m.group()) for m in re.finditer(r"`+", text)), default=0) + 1)
     # A delimiter directly touching a backtick-only edge is indistinguishable
-    # from one longer delimiter. Carve follows the familiar code-span padding
-    # rule: one interior space disambiguates it and is not part of the value.
-    padding = " " if text.startswith("`") or text.endswith("`") else ""
-    return f"{ticks}{padding}{text}{padding}{ticks}"
+    # from one longer delimiter. One interior space beside the backtick keeps
+    # them apart and is not part of the value; each edge is judged on its own.
+    left = " " if text.startswith("`") else ""
+    right = " " if text.endswith("`") else ""
+    return f"{ticks}{left}{text}{right}{ticks}"
 
 
-def _escape_separator_cell(text: str) -> str:
-    """A data cell shaped like `---` or `:-:` would turn its row into a separator."""
+def _escape_cell(text: str) -> str:
+    """Keep literal text that fills a data cell from reading as table syntax."""
+    if text.strip() == "^":
+        return text.replace("^", r"\^")
+    # A cell shaped like `---` or `:-:` would turn its row into a separator.
     if re.fullmatch(r":?-+:?", text):
         return re.sub(r"([:-])", r"\\\1", text)
     return text
@@ -206,20 +246,23 @@ def _escape_separator_cell(text: str) -> str:
 
 def _table_rows(rows: list[list[dict[str, Any]]], width: int) -> list[str]:
     occupied = [0] * width
+    # A cell that merges columns cannot merge rows too (C2-B-172).
+    marks = [""] * width
     rendered_rows = []
     for row in rows:
         active = [remaining > 0 for remaining in occupied]
-        cells = ["^" if column else "" for column in active]
+        cells = [mark if column else "" for column, mark in zip(active, marks, strict=True)]
         cursor = 0
         for cell in row:
             while active[cursor]:
                 cursor += 1
             colspan = int(cell["colspan"])
             rowspan = int(cell["rowspan"])
-            cells[cursor] = _escape_separator_cell(_inline(cell["content"], table=True))
+            cells[cursor] = _escape_cell(_inline(cell["content"], table=True))
             for column in range(cursor, cursor + colspan):
                 active[column] = True
                 occupied[column] = max(occupied[column], rowspan)
+                marks[column] = "^" if colspan == 1 else ""
                 if column > cursor:
                     cells[column] = "<"
             cursor += colspan
@@ -251,6 +294,7 @@ def _block(block: Block) -> str:
         return f"{{#{d['id']}}}\n{heading}" if "id" in d else heading
     if block.type == "paragraph":
         paragraph = _escape_block_start(_inline(d["content"]))
+        paragraph = _LINK_DEFINITION.sub(r"\\\g<0>", paragraph)
         return f"{{#{d['id']}}}\n{paragraph}" if "id" in d else paragraph
     if block.type == "list":
         lines = []
@@ -260,14 +304,19 @@ def _block(block: Block) -> str:
             if state is None and "checked" in item:
                 state = "x" if item["checked"] else " "
             task = f" [{state}]" if state is not None else ""
-            lines.append(f"{marker}{task} {_escape_block_start(_inline(item['content']))}")
+            content = _escape_block_start(_inline(item["content"]))
+            if state is None:
+                content = _TASK_MARKER.sub(r"\\\g<0>", content)
+            lines.append(f"{marker}{task} {content}")
         return "\n".join(lines)
     if block.type == "code_block":
-        text = d["text"].rstrip("\n")
+        text = d["text"]
+        if text and not text.endswith("\n"):
+            text += "\n"
         longest = max((len(m.group()) for m in re.finditer(r"`+", text)), default=0)
         fence = "`" * max(3, longest + 1)
         info = d.get("language", "")
-        return f"{fence}{info}\n{text}\n{fence}"
+        return f"{fence}{info}\n{text}{fence}"
     if block.type == "quote":
         lines = "\n".join(
             f"> {_escape_block_start(line)}" if line else ">"

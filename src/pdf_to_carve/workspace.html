@@ -112,11 +112,13 @@
         try {
           localStorage.setItem(key, JSON.stringify({document: state, index, undo}));
           $('status').textContent = message;
+          return true;
         } catch (_) {
           $('status').textContent = 'Browser storage unavailable; export JSON to save';
+          return false;
         }
       };
-      const render = () => {
+      const render = (message = 'Session autosaved') => {
         index = Math.max(0, Math.min(index, state.blocks.length - 1));
         const p = provenance(state, index);
         $('heading').textContent = `Block ${index + 1} of ${state.blocks.length}`;
@@ -140,7 +142,7 @@
             'No source PDF supplied. Use --source-pdf with --from-json.';
         }
         dirty = false;
-        persist('Session autosaved');
+        if (message) persist(message);
       };
       const accept = () => {
         try {
@@ -163,10 +165,9 @@
           undo.push(structuredClone(state));
           if (undo.length > 20) undo.shift();
           state = candidate;
-          render();
-          $('status').textContent = marked
+          render(marked
             ? 'Block accepted and autosaved'
-            : 'Block accepted; no provenance entry exists, so export the fixture for audit';
+            : 'Block accepted; no provenance entry exists, so export the fixture for audit');
           return true;
         } catch (error) {
           $('error').textContent = error.message;
@@ -195,18 +196,20 @@
       $('undo').onclick = () => {
         if (undo.length) {
           state = undo.pop();
-          render();
-          $('status').textContent = 'Last accepted change undone';
+          render('Last accepted change undone');
         }
       };
       $('clear').onclick = () => {
         if (!confirm('Discard all accepted corrections and saved undo history?')) return;
-        try { localStorage.removeItem(key); } catch (_) {}
+        let cleared = true;
+        try { localStorage.removeItem(key); } catch (_) { cleared = false; }
         state = structuredClone(original);
         undo = [];
         index = 0;
-        render();
-        $('status').textContent = 'Saved session cleared';
+        render('');
+        $('status').textContent = cleared
+          ? 'Saved session cleared'
+          : 'Browser storage unavailable; the saved session could not be cleared';
       };
       $('export-json').onclick = () => download('corrected.json', state);
       $('export-fixture').onclick = () => {
@@ -225,7 +228,7 @@
           corrections,
         });
       };
-      render();
+      render('');
     })();
   </script>
 </body>

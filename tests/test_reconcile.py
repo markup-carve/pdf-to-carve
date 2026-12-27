@@ -1,3 +1,8 @@
+from typing import Any
+
+import pytest
+
+from pdf_to_carve import reconcile
 from pdf_to_carve.reconcile import reconcile_hybrid
 
 
@@ -121,3 +126,83 @@ def test_hybrid_remaps_and_combines_provenance_after_structural_repair() -> None
     assert [entry["block"] for entry in result["provenance"]] == [0, 1]
     assert result["provenance"][1]["page"] == 2
     assert "first evidence" in result["provenance"][0]["warnings"]
+
+
+def _hybrid(baseline: list[dict[str, Any]], visual: dict[str, Any]) -> list[dict[str, Any]]:
+    """Reconcile one confident visual block against a baseline."""
+    provenance = [{"block": 0, "page": 1, "bbox": [0, 0, 100, 40], "confidence": 0.9}]
+    return reconcile_hybrid(
+        {"version": 1, "blocks": baseline},
+        {"version": 1, "blocks": [visual], "provenance": provenance},
+    )["blocks"]
+
+
+@pytest.mark.parametrize(
+    "visual",
+    [
+        {"type": "code_block", "text": "Balance 10 + 900"},
+        {"type": "code_block", "text": "Balance[Balance 10] --> 900", "language": "mermaid"},
+        {"type": "code_block", "text": "A[Balance 10] --> B[Profit]", "language": "mermaid"},
+        {"type": "figure", "src": "x.png", "alt": "", "caption": text("Balance 10 and 900")},
+        {"type": "quote", "content": text("balance 10")},
+    ],
+)
+def test_hybrid_rejects_content_the_pdf_does_not_state(visual: dict[str, Any]) -> None:
+    baseline = [{"type": "paragraph", "content": text("Balance 10")}]
+    assert _hybrid(baseline, visual) == baseline
+
+
+def test_hybrid_accepts_a_diagram_of_several_labels() -> None:
+    baseline = [
+        {"type": "paragraph", "content": text(label)} for label in ("Intro", "Plan", "Build it")
+    ]
+    diagram = {
+        "type": "code_block",
+        "language": "mermaid",
+        "text": "flowchart LR\n  A[Plan] --> B[Build it]",
+    }
+    assert _hybrid(baseline, diagram) == [baseline[0], diagram]
+
+
+def test_hybrid_compares_code_case_sensitively() -> None:
+    baseline = [{"type": "code_block", "text": "return userID"}]
+    assert _hybrid(baseline, {"type": "code_block", "text": "return userid"}) == baseline
+
+
+@pytest.mark.parametrize("alt", ["Original", ""])
+def test_hybrid_keeps_an_extracted_figure(alt: str) -> None:
+    baseline = [
+        {"type": "figure", "src": "assets/real.png", "alt": alt},
+        {"type": "paragraph", "content": text("Plan")},
+    ]
+    code = {"type": "code_block", "text": "Plan --> Plan", "language": "mermaid"}
+    assert _hybrid(baseline, code)[0] == baseline[0]
+    figure = {"type": "figure", "src": "guess.png", "alt": "A red square"}
+    assert _hybrid(baseline, figure)[0] == {**figure, "src": "assets/real.png"}
+
+
+def test_hybrid_keeps_a_page_break_beside_a_repair() -> None:
+    baseline = [
+        {"type": "paragraph", "content": text("Before")},
+        {"type": "page_break"},
+        {"type": "paragraph", "content": text("One")},
+    ]
+    quote = {"type": "quote", "content": text("One")}
+    assert _hybrid(baseline, quote) == [*baseline[:2], quote]
+
+
+def test_hybrid_work_grows_with_the_document(monkeypatch: pytest.MonkeyPatch) -> None:
+    calls = 0
+    compact = reconcile._compact
+
+    def counted(value: Any) -> str:
+        nonlocal calls
+        calls += 1
+        return compact(value)
+
+    monkeypatch.setattr(reconcile, "_compact", counted)
+    blocks = [{"type": "paragraph", "content": text(f"Line {index}")} for index in range(100)]
+    changed = [{"type": "paragraph", "content": text(f"Line {index}.")} for index in range(100)]
+    result = reconcile_hybrid({"version": 1, "blocks": blocks}, {"version": 1, "blocks": changed})
+    assert result["blocks"] == blocks
+    assert calls <= 400

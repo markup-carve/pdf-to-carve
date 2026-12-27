@@ -115,7 +115,9 @@ def _chart_evidence(source: str) -> tuple[Counter[str], list[list[str]]] | None:
             return None
     except (ValueError, KeyError, TypeError, AttributeError, RecursionError):
         return None
-    if not labels or not all(re.search(r"[^\W\d_]", label) for label in labels):
+    if not all(re.fullmatch(r"-?\d+(\.\d+)?", value) for value in values):
+        return None
+    if not labels or not all(any(char.isalpha() for char in label) for label in labels):
         return None
     rows = _chart_words([part for pair in zip(labels, values, strict=True) for part in pair])
     orders = [rows, _chart_words([*labels, *values]), _chart_words([*values, *labels])]

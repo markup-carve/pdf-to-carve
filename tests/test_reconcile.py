@@ -266,10 +266,12 @@ def test_hidden_chart_title_stays_text() -> None:
         ("1 10 2 1", ["1", "2"], [1, 10]),
         ("Jan -.5 Feb 20.5", ["Jan", "Feb"], [5, 20.5]),
         ("Jan (10) Feb 20.5", ["Jan", "Feb"], [10, 20.5]),
+        ("Jan -10 Feb 20", ["Jan", "Feb"], ["\N{MINUS SIGN}10", 20]),
+        ("\N{VULGAR FRACTION ONE HALF} 1", ["\N{VULGAR FRACTION ONE HALF}"], [1]),
     ],
 )
 def test_chart_with_unclear_numbers_is_rejected(
-    text: str, labels: list[str], values: list[float]
+    text: str, labels: list[str], values: list[Any]
 ) -> None:
     blocks = _label_blocks(text)
     data = {"labels": labels, "datasets": [{"data": values}]}

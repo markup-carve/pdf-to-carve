@@ -7,6 +7,8 @@ import json
 import re
 from bisect import bisect_left
 from collections import Counter
+from collections.abc import Iterator
+from functools import cached_property
 from typing import Any
 
 
@@ -89,39 +91,73 @@ def _chart_titles(value: Any) -> list[str]:
         return [text for item in value for text in _chart_titles(item)]
     if not isinstance(value, dict) or value.get("display") is False:
         return []
-    texts = value.get("text", [])
+    # A title of Chart.js is hidden unless `display` says otherwise. Numbers are strings here.
+    texts = value.get("text", []) if value.get("display") is True else []
     texts = texts if isinstance(texts, list) else [texts]
     return [text for text in texts if isinstance(text, str)] + [
         text for key, item in value.items() if key != "text" for text in _chart_titles(item)
     ]
 
 
-def _chart_evidence(source: str) -> tuple[Counter[str], list[list[str]]] | None:
-    """Return the words a Chart.js document shows and the orders its data may stand in.
+def _chart_orders(labels: list[str], names: list[str], series: list[list[str]]) -> list[list[str]]:
+    """Return the orders of the data that tell which number belongs where."""
+    rows = [part for row in zip(labels, *series, strict=True) for part in row]
+    if len(series) == 1:
+        orders = [rows, [*labels, *series[0]], [*series[0], *labels]]
+    elif all(any(char.isalpha() for char in name) for name in names):
+        named = [part for name, data in zip(names, series, strict=True) for part in (name, *data)]
+        orders = [[*names, *rows], [*rows, *names], [*labels, *named], [*named, *labels]]
+    else:
+        orders = []
+    return [_chart_words(order) for order in orders]
 
-    Only one flat dataset with labels that contain a letter is supported. In
-    other charts the text of the page does not tell which number belongs where.
+
+def _keeps_numbers(names: list[Any]) -> bool:
+    """Whether no name holds a bare number, which could be a value of the page."""
+    return all(
+        isinstance(name, str)
+        and all(
+            any(map(str.isalpha, word)) or not any(map(str.isnumeric, word))
+            for word in name.split()
+        )
+        for name in names
+    )
+
+
+def _chart_evidence(source: str) -> tuple[Counter[str], list[list[str]], bool] | None:
+    """Return the words a Chart.js document shows, the orders its data may stand in
+    and whether it has several datasets.
+
+    Only flat datasets with labels that contain a letter are supported. Several
+    datasets also need such names, and no bare number in a name or label. In other
+    charts the text of the page does not tell which number belongs where.
     """
     try:
         chart = json.loads(source, parse_float=str, parse_int=str)
-        labels, (dataset,) = chart["data"]["labels"], chart["data"]["datasets"]
-        values, name = dataset["data"], dataset.get("label", "")
+        labels, datasets = chart["data"]["labels"], chart["data"]["datasets"]
+        series = [dataset["data"] for dataset in datasets]
+        names = [dataset.get("label") or "" for dataset in datasets]
         titles = _chart_titles(chart.get("options"))
         flat = all(
             isinstance(items, list) and all(isinstance(item, str) for item in items)
-            for items in (labels, values)
+            for items in (labels, *series)
         )
-        if not flat or len(labels) != len(values) or not isinstance(chart["type"], str):
+        if not flat or not series or any(len(labels) != len(values) for values in series):
+            return None
+        if not isinstance(chart["type"], str) or not all(isinstance(name, str) for name in names):
             return None
     except (ValueError, KeyError, TypeError, AttributeError, RecursionError):
         return None
+    several = len(series) > 1
+    if several and not _keeps_numbers([*names, *labels]):
+        return None
+    values = [value for data in series for value in data]
     if not all(re.fullmatch(r"-?[0-9]+(\.[0-9]+)?", value) for value in values):
         return None
     if not labels or not all(any(char.isalpha() for char in label) for label in labels):
         return None
-    rows = _chart_words([part for pair in zip(labels, values, strict=True) for part in pair])
-    orders = [rows, _chart_words([*labels, *values]), _chart_words([*values, *labels])]
-    return Counter([*rows, *_chart_words([name, *titles])]), orders
+    words = _chart_words([*labels, *values, *names, *titles])
+    return Counter(words), _chart_orders(labels, names, series), several
 
 
 def _contains(whole: list[str], part: list[str]) -> bool:
@@ -201,6 +237,27 @@ class _Baseline:
             if block["type"] == "figure" and not parts[index]
         ]
 
+    @cached_property
+    def chart_words(self) -> list[list[str]]:
+        return [_chart_words(block) for block in self.blocks]
+
+    @cached_property
+    def chart_blocks(self) -> dict[str, list[int]]:
+        """Map each word to the blocks that hold it."""
+        blocks: dict[str, list[int]] = {}
+        for index, words in enumerate(self.chart_words):
+            for word in set(words):
+                blocks.setdefault(word, []).append(index)
+        return blocks
+
+    def _chart_starts(self, wanted: Counter[str], cursor: int) -> Iterator[int]:
+        """Yield the blocks from which a match can reach the rarest wanted word."""
+        rarest = min((self.chart_blocks.get(word, []) for word in wanted), key=len)
+        for position in range(bisect_left(rarest, cursor), len(rarest)):
+            index = rarest[position]
+            yield from range(max(cursor, index - self.max_span + 1), index + 1)
+            cursor = index + 1
+
     @staticmethod
     def _key(text: str, start: int, end: int) -> tuple[int, str, str]:
         return end - start, text[start : min(start + 24, end)], text[max(start, end - 24) : end]
@@ -239,13 +296,20 @@ class _Baseline:
         evidence = _chart_evidence(_text(candidate))
         if evidence is None:
             return None
-        wanted, orders = evidence
-        for start in range(cursor, len(self.blocks)):
+        wanted, orders, several = evidence
+        for start in self._chart_starts(wanted, cursor):
             found: list[str] = []
             for end in range(start + 1, min(len(self.blocks), start + self.max_span) + 1):
-                tokens = _chart_words(self.blocks[end - 1])
+                tokens = self.chart_words[end - 1]
                 found += tokens
                 if not tokens or not Counter(found) <= wanted:
+                    break
+                # A table that already relates every number to its series stays.
+                if (
+                    several
+                    and self.blocks[end - 1]["type"] == "table"
+                    and any(_contains(tokens, order) for order in orders)
+                ):
                     break
                 if len(found) == wanted.total():
                     if any(_contains(found, order) for order in orders):

@@ -205,7 +205,8 @@ escaping. The contract can evolve by adding a new version.
   strong two- and three-column layouts, explicit captions, internal page links,
   rotated text, multiline numeric superscript footnotes, reused raster assets,
   and repeated multi-page table continuations are handled conservatively. It does
-  not invent code indentation, reconstruct arbitrary diagram semantics, or
+  not invent code indentation (it keeps leading spaces that the PDF holds in the
+  same text object as the code line), reconstruct arbitrary diagram semantics, or
   guess ambiguous unbordered table spans. Bordered spans are recovered only when
   enclosing cell geometry proves their row and column extent.
 - Vision accuracy and cost depend on the selected provider and model.

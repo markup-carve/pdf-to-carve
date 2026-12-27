@@ -73,7 +73,7 @@ refreshed by hand.
 | Unordered list | Markers lost | Preserved |
 | Ordered list | Preserved | Preserved |
 | Blockquote | Becomes italic text | Preserved |
-| Fenced code | Fence and indentation lost | Code block and strongly evidenced PHP language preserved; indentation absent |
+| Fenced code | Fence and indentation lost | Code block and strongly evidenced PHP language preserved, with indentation |
 | Simple table | Flattened text | Preserved with right-aligned numeric columns |
 | Image | Labels become a heading | Vector appearance preserved as a PNG with visible-label alt text |
 | Literal Markdown punctuation | Several literals become markup | Preserved |
@@ -85,17 +85,14 @@ underline, highlight, blockquote, vector figure appearance, visible-label alt te
 and literal punctuation. Their result still has the advantage of a
 pure PHP deployment and direct Markdown output.
 
-The deterministic result still leaves the code unindented because the second
-code line starts slightly to the left of the first in the PDF. Reindenting it
-would be source-code normalization rather than extraction. It preserves the
-vector diagram's appearance and visible labels, but does not claim editable
-boxes-and-arrows semantics.
+The indentation comes from the space glyphs that the PDF holds before the second
+code line. The deterministic result preserves the vector diagram's appearance and
+visible labels, but does not claim editable boxes-and-arrows semantics.
 
 ## Additional hybrid reference
 
-The captured hybrid run also recovers the indentation. It
-reconstructs the fully legible vector flow as editable Mermaid rather than
-flattening its labels. It still loses the table's right-alignment hints. The
+The captured hybrid run reconstructs the fully legible vector flow as editable
+Mermaid rather than flattening its labels. It still loses the table's right-alignment hints. The
 hybrid result uses a model, so it is intentionally excluded from the fair
 PHP-only versus deterministic-text comparison.
 

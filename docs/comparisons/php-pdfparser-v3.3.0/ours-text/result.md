@@ -34,7 +34,7 @@ This is a separate paragraph. The vertical space above it should prevent both pa
 
 ```php
 function greet(string $name): string {
-return "Hello, {$name}!";
+    return "Hello, {$name}!";
 }
 ```
 

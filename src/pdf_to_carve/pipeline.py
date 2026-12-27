@@ -53,6 +53,8 @@ class ConversionOptions:
     provider: Literal["openai", "codex-cli", "claude-cli"] = "openai"
     pdf_backend: Literal["pdfium", "pymupdf"] = "pdfium"
     confidence_annotations: bool = False
+    # The folder the output is written to; asset references are relative to it.
+    output_dir: Path | None = None
 
 
 @dataclass(frozen=True)
@@ -339,7 +341,13 @@ def convert(path: Path, options: ConversionOptions | None = None) -> ConversionR
         if not is_pdf:
             raise ValueError("text mode supports PDF input only")
         raw = (
-            pdfium_extract_text(path, options.start_page, options.end_page, options.assets_dir)
+            pdfium_extract_text(
+                path,
+                options.start_page,
+                options.end_page,
+                options.assets_dir,
+                options.output_dir,
+            )
             if options.pdf_backend == "pdfium"
             else extract_text(path, options.start_page, options.end_page)
         )
@@ -375,7 +383,11 @@ def convert(path: Path, options: ConversionOptions | None = None) -> ConversionR
                     raise ValueError("hybrid mode supports PDF input only")
                 baseline = (
                     pdfium_extract_text(
-                        path, options.start_page, options.end_page, options.assets_dir
+                        path,
+                        options.start_page,
+                        options.end_page,
+                        options.assets_dir,
+                        options.output_dir,
                     )
                     if options.pdf_backend == "pdfium"
                     else extract_text(path, options.start_page, options.end_page)

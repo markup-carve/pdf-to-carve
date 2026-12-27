@@ -128,6 +128,7 @@ def main(argv: list[str] | None = None) -> int:
                     provider=args.provider,
                     pdf_backend=args.pdf_backend,
                     confidence_annotations=args.annotate_confidence,
+                    output_dir=args.output.parent if args.output else Path(),
                 ),
             )
         if args.save_json:

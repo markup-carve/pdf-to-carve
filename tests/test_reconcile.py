@@ -347,6 +347,10 @@ def test_chart_with_several_datasets_replaces_its_text(labels: tuple[str, ...]) 
         (("Jan Feb", "1 10 20 2 5 8"), {"1": [10, 20], "2": [5, 8]}),
         (("Jan Feb", "Sales 10 1 2", "Costs 5 3 4"), {"Sales 10": [1, 2], "Costs 5": [3, 4]}),
         (("Jan Feb", "Sales 9% 1 2", "Costs 3 4"), {"Sales 9%": [1, 2], "Costs": [3, 4]}),
+        (
+            ("Jan Feb", "Sales \N{VULGAR FRACTION ONE HALF} 1 2", "Costs 3 4"),
+            {"Sales \N{VULGAR FRACTION ONE HALF}": [1, 2], "Costs": [3, 4]},
+        ),
     ],
 )
 def test_chart_with_unclear_datasets_is_rejected(
@@ -368,6 +372,22 @@ def test_chart_starts_come_in_order_and_on_demand() -> None:
     assert list(index._chart_starts(Counter(["Jan"]), 0)) == [0, 1, 2, 3, 6, 7]
     assert list(index._chart_starts(Counter(["Jan"]), 3)) == [3, 6, 7]
     assert next(index._chart_starts(Counter(["Jan"]), 1)) == 1
+
+
+def test_a_title_the_chart_does_not_show_stays_text() -> None:
+    blocks = _label_blocks("Mar 30 9", "Sales Costs", "Jan 10 5 Feb 20 8")
+    chart = json.loads(_series_chart(Sales=[10, 20], Costs=[5, 8]))
+    chart["options"] = {"plugins": {"title": {"text": "Mar 30 9"}}}
+    result = _reconcile_code(blocks, "chart", json.dumps(chart))
+    assert result[0] == blocks[0]
+    assert [block["type"] for block in result] == ["paragraph", "code_block"]
+
+
+def test_a_dataset_name_that_is_no_text_is_rejected() -> None:
+    blocks = _label_blocks("Sales", "Jan 10 Feb 20.5")
+    assert (
+        _reconcile_code(blocks, "chart", _chart(10, 20.5).replace('"Sales"', '["Sales"]')) == blocks
+    )
 
 
 def test_chart_without_datasets_is_rejected() -> None:

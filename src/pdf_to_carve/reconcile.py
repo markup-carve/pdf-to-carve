@@ -91,7 +91,8 @@ def _chart_titles(value: Any) -> list[str]:
         return [text for item in value for text in _chart_titles(item)]
     if not isinstance(value, dict) or value.get("display") is False:
         return []
-    texts = value.get("text", [])
+    # A title of Chart.js is hidden unless `display` says otherwise.
+    texts = value.get("text", []) if value.get("display") else []
     texts = texts if isinstance(texts, list) else [texts]
     return [text for text in texts if isinstance(text, str)] + [
         text for key, item in value.items() if key != "text" for text in _chart_titles(item)
@@ -115,7 +116,10 @@ def _keeps_numbers(names: list[Any]) -> bool:
     """Whether no name holds a bare number, which could be a value of the page."""
     return all(
         isinstance(name, str)
-        and all(any(map(str.isalpha, word)) for word in name.split() if re.search(r"\d", word))
+        and all(
+            any(map(str.isalpha, word)) or not any(map(str.isnumeric, word))
+            for word in name.split()
+        )
         for name in names
     )
 
@@ -132,7 +136,7 @@ def _chart_evidence(source: str) -> tuple[Counter[str], list[list[str]], bool] |
         chart = json.loads(source, parse_float=str, parse_int=str)
         labels, datasets = chart["data"]["labels"], chart["data"]["datasets"]
         series = [dataset["data"] for dataset in datasets]
-        names = [dataset.get("label", "") for dataset in datasets]
+        names = [dataset.get("label") or "" for dataset in datasets]
         titles = _chart_titles(chart.get("options"))
         flat = all(
             isinstance(items, list) and all(isinstance(item, str) for item in items)
@@ -140,7 +144,7 @@ def _chart_evidence(source: str) -> tuple[Counter[str], list[list[str]], bool] |
         )
         if not flat or not series or any(len(labels) != len(values) for values in series):
             return None
-        if not isinstance(chart["type"], str):
+        if not isinstance(chart["type"], str) or not all(isinstance(name, str) for name in names):
             return None
     except (ValueError, KeyError, TypeError, AttributeError, RecursionError):
         return None

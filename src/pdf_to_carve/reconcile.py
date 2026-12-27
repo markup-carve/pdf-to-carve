@@ -40,7 +40,7 @@ def _tokens(value: Any) -> Counter[str]:
     return Counter(re.findall(r"[\w$]+", _text(value)))
 
 
-_DIAGRAM_LANGUAGES = {"chart", "mermaid", "dot", "graphviz", "plantuml", "d2"}
+_DIAGRAM_LANGUAGES = {"mermaid", "dot", "graphviz", "plantuml", "d2"}
 _DIAGRAM_WORDS = {
     "box",
     "bt",
@@ -78,38 +78,51 @@ def _diagram_syntax(text: str) -> set[str]:
     }
 
 
-def _leaves(value: Any) -> list[str]:
-    if isinstance(value, dict):
-        value = list(value.values())
-    if isinstance(value, list):
-        return [leaf for item in value for leaf in _leaves(item)]
-    return [value] if isinstance(value, str) else []
+def _chart_tokens(value: Any) -> list[str]:
+    """Return words and numbers in order; a number keeps its sign and decimals."""
+    return re.findall(r"[-+\u2212]?\d+(?:[.,]\d+)*(?!\w)|[\w$]+", _text(value))
 
 
-def _chart_texts(value: Any) -> list[str]:
-    """Return the strings of all `text` options, such as titles."""
+def _chart_titles(value: Any) -> list[str]:
+    """Return the visible `text` options of a chart, such as its title."""
     if isinstance(value, list):
-        return [text for item in value for text in _chart_texts(item)]
-    if not isinstance(value, dict):
+        return [text for item in value for text in _chart_titles(item)]
+    if not isinstance(value, dict) or value.get("display") is False:
         return []
-    return [
-        text
-        for key, item in value.items()
-        for text in (_leaves(item) if key == "text" else _chart_texts(item))
+    texts = value.get("text", [])
+    texts = texts if isinstance(texts, list) else [texts]
+    return [text for text in texts if isinstance(text, str)] + [
+        text for key, item in value.items() if key != "text" for text in _chart_titles(item)
     ]
 
 
-def _chart_content(source: str) -> Counter[str]:
-    """Return the words and numbers a Chart.js document shows, without its configuration."""
+def _chart_evidence(source: str) -> tuple[Counter[str], list[str], list[str]] | None:
+    """Return all tokens a simple Chart.js document shows, its labels and its values.
+
+    Only one flat dataset is supported: with more, the text of the page does not
+    tell which value belongs to which dataset.
+    """
     try:
         chart = json.loads(source, parse_float=str, parse_int=str)
-        data = chart["data"]
-        shown = _leaves(data.get("labels")) + _chart_texts(chart.get("options"))
-        for dataset in data["datasets"]:
-            shown += _leaves(dataset.get("label")) + _leaves(dataset.get("data"))
+        labels, (dataset,) = chart["data"]["labels"], chart["data"]["datasets"]
+        values, name = dataset["data"], dataset.get("label", "")
+        titles = _chart_titles(chart.get("options"))
+        flat = all(
+            isinstance(items, list) and all(isinstance(item, str) for item in items)
+            for items in (labels, values)
+        )
+        if not flat or len(labels) != len(values) or not isinstance(chart["type"], str):
+            return None
     except (ValueError, KeyError, TypeError, AttributeError, RecursionError):
-        return Counter()
-    return _tokens(shown)
+        return None
+    label_tokens, value_tokens = _chart_tokens(labels), _chart_tokens(values)
+    shown = Counter([*label_tokens, *value_tokens, *_chart_tokens([name, *titles])])
+    return shown, label_tokens, value_tokens
+
+
+def _in_order(part: list[str], whole: list[str]) -> bool:
+    remaining = iter(whole)
+    return all(token in remaining for token in part)
 
 
 def _provenance_by_block(document: dict[str, Any]) -> dict[int, dict[str, Any]]:
@@ -202,12 +215,9 @@ class _Baseline:
         return None
 
     def diagram(self, candidate: dict[str, Any], cursor: int) -> tuple[int, int, Any] | None:
-        """Match labels that a diagram or chart shows; it may add syntax, never content."""
-        source = _text(candidate)
-        if str(candidate.get("language", "")).casefold() == "chart":
-            wanted, syntax = _chart_content(source), set()
-        else:
-            wanted, syntax = _tokens(candidate), _diagram_syntax(source)
+        """Match labels that a diagram connects; it may add syntax, never content."""
+        wanted = _tokens(candidate)
+        syntax = _diagram_syntax(_text(candidate))
         for start in range(cursor, len(self.blocks)):
             found: Counter[str] = Counter()
             for end in range(start + 1, min(len(self.blocks), start + self.max_span) + 1):
@@ -219,6 +229,27 @@ class _Baseline:
                     repair = _repair(self.blocks[start:end], candidate, False)
                     if repair is not None:
                         return start, end, repair
+        return None
+
+    def chart(self, candidate: dict[str, Any], cursor: int) -> tuple[int, int, Any] | None:
+        """Match a chart whose labels and values the text states in the same order."""
+        evidence = _chart_evidence(_text(candidate))
+        if evidence is None:
+            return None
+        wanted, labels, values = evidence
+        for start in range(cursor, len(self.blocks)):
+            found: list[str] = []
+            for end in range(start + 1, min(len(self.blocks), start + self.max_span) + 1):
+                tokens = _chart_tokens(self.blocks[end - 1])
+                found += tokens
+                if not tokens or not Counter(found) <= wanted:
+                    break
+                if len(found) == wanted.total():
+                    if _in_order(labels, found) and _in_order(values, found):
+                        repair = _repair(self.blocks[start:end], candidate, False)
+                        if repair is not None:
+                            return start, end, repair
+                    break
         return None
 
 
@@ -239,10 +270,13 @@ def reconcile_hybrid(
         if (
             match is None
             and candidate.get("type") == "code_block"
-            and str(candidate.get("language", "")).casefold() in _DIAGRAM_LANGUAGES
             and _confidence_backed(visual_index, provenance)
         ):
-            match = index.diagram(candidate, cursor)
+            language = str(candidate.get("language", "")).casefold()
+            if language == "chart":
+                match = index.chart(candidate, cursor)
+            elif language in _DIAGRAM_LANGUAGES:
+                match = index.diagram(candidate, cursor)
         if match:
             mappings.append((*match, visual_index))
             cursor = match[1]

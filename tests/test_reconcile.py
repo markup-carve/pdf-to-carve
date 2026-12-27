@@ -252,7 +252,33 @@ def test_chart_replaces_the_labels_and_values_it_shows() -> None:
     assert block["language"] == "chart"
 
 
-@pytest.mark.parametrize("source", [_chart(10, 21.5), _chart(10, 20.5, 900), "{", "[]"])
+def test_hidden_chart_title_stays_text() -> None:
+    blocks = _label_blocks("By month", "Sales", "Jan 10 Feb 20.5")
+    source = _chart(10, 20.5).replace('"display": true', '"display": false')
+    result = _reconcile_code(blocks, "chart", source)
+    assert result[0] == blocks[0]
+    assert [block["type"] for block in result] == ["paragraph", "code_block"]
+
+
+def test_chart_needs_every_repeated_value() -> None:
+    blocks = _label_blocks("By month", "Sales", "Jan 10 Feb")
+    assert _reconcile_code(blocks, "chart", _chart(10, 10)) == blocks
+
+
+@pytest.mark.parametrize(
+    "source",
+    [
+        _chart(10, 21.5),
+        _chart(10, 20.5, 900),
+        _chart(-10, 20.5),
+        _chart(20.5, 10),
+        _chart(10, 20.5).replace('"type": "bar", ', ""),
+        "{",
+        "[]",
+        '{"type": "bar", "data": {"labels": ["Sales"], "datasets": {}}}',
+        '{"type": "bar", "data": {"datasets": [{"label": "Sales", "data": {"Jan": 10}}]}}',
+    ],
+)
 def test_chart_with_other_values_is_rejected(source: str) -> None:
     blocks = _label_blocks("By month", "Sales", "Jan 10 Feb 20.5")
     assert _reconcile_code(blocks, "chart", source) == blocks

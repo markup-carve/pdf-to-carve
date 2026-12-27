@@ -7,6 +7,7 @@ import json
 import re
 from bisect import bisect_left
 from collections import Counter
+from collections.abc import Iterator
 from functools import cached_property
 from typing import Any
 
@@ -110,12 +111,21 @@ def _chart_orders(labels: list[str], names: list[str], series: list[list[str]]) 
     return [_chart_words(order) for order in orders]
 
 
+def _keeps_numbers(names: list[Any]) -> bool:
+    """Whether no name holds a bare number, which could be a value of the page."""
+    return all(
+        isinstance(name, str)
+        and all(any(map(str.isalpha, word)) for word in name.split() if re.search(r"\d", word))
+        for name in names
+    )
+
+
 def _chart_evidence(source: str) -> tuple[Counter[str], list[list[str]], bool] | None:
     """Return the words a Chart.js document shows, the orders its data may stand in
     and whether it has several datasets.
 
     Only flat datasets with labels that contain a letter are supported. Several
-    datasets also need such names, next to the numbers they belong to. In other
+    datasets also need such names, and no bare number in a name or label. In other
     charts the text of the page does not tell which number belongs where.
     """
     try:
@@ -135,7 +145,7 @@ def _chart_evidence(source: str) -> tuple[Counter[str], list[list[str]], bool] |
     except (ValueError, KeyError, TypeError, AttributeError, RecursionError):
         return None
     several = len(series) > 1
-    if several and not all(isinstance(name, str) for name in names):
+    if several and not _keeps_numbers([*names, *labels]):
         return None
     values = [value for data in series for value in data]
     if not all(re.fullmatch(r"-?[0-9]+(\.[0-9]+)?", value) for value in values):
@@ -236,15 +246,13 @@ class _Baseline:
                 blocks.setdefault(word, []).append(index)
         return blocks
 
-    def _chart_starts(self, wanted: Counter[str], cursor: int) -> list[int]:
-        """Return the blocks from which a match can reach the rarest wanted word."""
+    def _chart_starts(self, wanted: Counter[str], cursor: int) -> Iterator[int]:
+        """Yield the blocks from which a match can reach the rarest wanted word."""
         rarest = min((self.chart_blocks.get(word, []) for word in wanted), key=len)
-        starts = {
-            start
-            for index in rarest
-            for start in range(max(cursor, index - self.max_span + 1), index + 1)
-        }
-        return sorted(starts)
+        for position in range(bisect_left(rarest, cursor), len(rarest)):
+            index = rarest[position]
+            yield from range(max(cursor, index - self.max_span + 1), index + 1)
+            cursor = index + 1
 
     @staticmethod
     def _key(text: str, start: int, end: int) -> tuple[int, str, str]:

@@ -1,4 +1,5 @@
 import json
+from collections import Counter
 from typing import Any
 
 import pytest
@@ -344,6 +345,8 @@ def test_chart_with_several_datasets_replaces_its_text(labels: tuple[str, ...]) 
         (("10 20", "5 8", "Jan Feb", "Sales Costs"), {"Sales": [10, 20], "Costs": [5, 8]}),
         (("Jan 10 5 Feb 20 8",), {"": [10, 20], " ": [5, 8]}),
         (("Jan Feb", "1 10 20 2 5 8"), {"1": [10, 20], "2": [5, 8]}),
+        (("Jan Feb", "Sales 10 1 2", "Costs 5 3 4"), {"Sales 10": [1, 2], "Costs 5": [3, 4]}),
+        (("Jan Feb", "Sales 9% 1 2", "Costs 3 4"), {"Sales 9%": [1, 2], "Costs": [3, 4]}),
     ],
 )
 def test_chart_with_unclear_datasets_is_rejected(
@@ -351,6 +354,20 @@ def test_chart_with_unclear_datasets_is_rejected(
 ) -> None:
     blocks = _label_blocks("By month", *labels)
     assert _reconcile_code(blocks, "chart", _series_chart(**series)) == blocks
+
+
+def test_a_label_cannot_hide_a_value() -> None:
+    blocks = _label_blocks("Sales Costs", "Jan 10 5 Feb 20 8 1")
+    datasets = [{"label": "Sales", "data": [10, 8]}, {"label": "Costs", "data": [5, 1]}]
+    data = {"labels": ["Jan", "Feb 20"], "datasets": datasets}
+    assert _reconcile_code(blocks, "chart", json.dumps({"type": "bar", "data": data})) == blocks
+
+
+def test_chart_starts_come_in_order_and_on_demand() -> None:
+    index = reconcile._Baseline(_label_blocks(*["x", "Jan", "y", "Jan", "z", "z", "z", "Jan"]), 2)
+    assert list(index._chart_starts(Counter(["Jan"]), 0)) == [0, 1, 2, 3, 6, 7]
+    assert list(index._chart_starts(Counter(["Jan"]), 3)) == [3, 6, 7]
+    assert next(index._chart_starts(Counter(["Jan"]), 1)) == 1
 
 
 def test_chart_without_datasets_is_rejected() -> None:

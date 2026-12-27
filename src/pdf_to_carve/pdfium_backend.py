@@ -148,7 +148,7 @@ def _indentations(text_page: pdfium.PdfTextPage) -> dict[int | None, int]:
     Gap and advance are distances on the page, so scale and rotation of the text
     apply to both alike. The advance is the lower median of the glyph pairs, which
     includes character spacing and skips collapsed spaces inside the line. With
-    fewer than three pairs it is at least about the width of the first glyph,
+    fewer than three pairs it has to be close to the width of the first glyph,
     because one pair moved together would decide alone.
     """
     first: dict[int | None, tuple[float, float]] = {}
@@ -167,7 +167,9 @@ def _indentations(text_page: pdfium.PdfTextPage) -> dict[int | None, int]:
         start = first.setdefault(key, origin)
         if key in gaps:
             if previous[0] == key:
-                advances[key].append(math.dist(previous[1], origin))
+                distance = math.dist(previous[1], origin)
+                if distance > 0.01:  # A space that PDFium adds has no width.
+                    advances[key].append(distance)
         elif not chr(pdfium.raw.FPDFText_GetUnicode(text_page.raw, index)).isspace():
             gaps[key] = math.dist(start, origin)
             advances[key] = []
@@ -178,8 +180,9 @@ def _indentations(text_page: pdfium.PdfTextPage) -> dict[int | None, int]:
     columns = {}
     for key, gap in gaps.items():
         advance = statistics.median_low(advances[key] or [0.0])
-        if len(advances[key]) < 3 and advance < abs(widths[key]) * 0.9:
-            advance = abs(widths[key])
+        width = abs(widths[key])
+        if len(advances[key]) < 3 and not width * 0.9 <= advance <= width * 1.5:
+            advance = width
         if advance > 0:
             columns[key] = round(gap / advance)
     return columns
@@ -872,7 +875,7 @@ def _infer_code_language(text: str) -> str | None:
         return "javascript"
     if re.search(r"^\s*SELECT\b", text, re.I | re.M) and re.search(r"\bFROM\b", text, re.I):
         return "sql"
-    if text.startswith("#!") and re.search(r"\b(?:ba|z|fi)?sh\b", text.splitlines()[0]):
+    if text.lstrip().startswith("#!") and re.search(r"\b(?:ba|z|fi)?sh\b", text.splitlines()[0]):
         return "bash"
     try:
         parsed = json.loads(text)

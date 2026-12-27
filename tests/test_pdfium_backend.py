@@ -290,6 +290,7 @@ def test_code_indentation_ignores_spacing_scale_and_rotation(
         ("(    }) Tj", [4]),
         ("1 Tc (    go) Tj", [4]),
         ("-1 Tc (    print) Tj", [4]),
+        ("[(    x) -600 (=) -600 (1)] TJ", [4]),
         ("(    x  =  1) Tj", [4]),
         ("[(    p) 150 (rint)] TJ", [4]),
         ("[(    ab) 150 (c)] TJ", [4]),
@@ -304,6 +305,18 @@ def test_code_indentation_uses_the_usual_advance(
     tmp_path: Path, text: str, expected: list[int]
 ) -> None:
     assert _indents(tmp_path, f"BT /cour 11 Tf 60 600 Td {text} ET") == expected
+
+
+def test_indented_shebang_still_names_the_shell(tmp_path: Path) -> None:
+    pdf = tmp_path / "shell.pdf"
+    document = pymupdf.open()
+    page = document.new_page()
+    page.insert_text((60, 150), "  #!/bin/bash", fontsize=11, fontname="cour")
+    page.insert_text((60, 165), "  echo hi", fontsize=11, fontname="cour")
+    document.save(pdf)
+    document.close()
+    (block,) = extract_text_pdf(pdf)["blocks"]
+    assert (block["text"], block["language"]) == ("  #!/bin/bash\n  echo hi", "bash")
 
 
 def test_code_indentation_in_an_embedded_page(tmp_path: Path) -> None:

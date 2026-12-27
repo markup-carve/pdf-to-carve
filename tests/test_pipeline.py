@@ -115,6 +115,38 @@ def test_cache_separates_endpoints(tmp_path: Path) -> None:
     assert asked == ["https://a.invalid/v1", "https://b.invalid/v1"]
 
 
+@pytest.mark.parametrize(
+    "answer", [{"version": 2, "unknown": True, "blocks": []}, {"version": 1, "blocks": [None]}]
+)
+def test_hybrid_rejects_an_invalid_answer_and_does_not_cache_it(
+    tmp_path: Path, answer: dict[str, object]
+) -> None:
+    pdf = tmp_path / "sample.pdf"
+    _pdf(pdf)
+    cache = tmp_path / "cache"
+    options = ConversionOptions(mode="hybrid", api_key="x", cache_dir=cache)
+    with (
+        patch("pdf_to_carve.pipeline.transcribe_images", return_value=answer),
+        pytest.raises(DocumentError),
+    ):
+        convert(pdf, options)
+    assert not list(cache.glob("*.json"))
+
+
+def test_invalid_cache_entry_is_asked_for_again(tmp_path: Path) -> None:
+    pdf = tmp_path / "sample.pdf"
+    _pdf(pdf)
+    cache = tmp_path / "cache"
+    options = ConversionOptions(mode="hybrid", api_key="x", cache_dir=cache)
+    with patch("pdf_to_carve.pipeline.transcribe_images", return_value=EMPTY) as transcribe:
+        convert(pdf, options)
+        (entry,) = cache.glob("*.json")
+        entry.write_text('{"version": 2, "blocks": []}', encoding="utf-8")
+        convert(pdf, options)
+        convert(pdf, options)
+    assert transcribe.call_count == 2
+
+
 def test_hybrid_keeps_deterministic_wording_when_visual_output_changes_it(tmp_path: Path) -> None:
     pdf = tmp_path / "sample.pdf"
     _pdf(pdf)

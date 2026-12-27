@@ -59,6 +59,15 @@ def _string(value: Any, path: str, *, empty: bool = True) -> str:
     return value
 
 
+def _finite(value: Any) -> bool:
+    if not isinstance(value, (int, float)) or isinstance(value, bool):
+        return False
+    try:
+        return math.isfinite(value)
+    except OverflowError:  # An integer beyond the range of a float.
+        return False
+
+
 def _name(value: Any, path: str) -> str:
     name = _string(value, path, empty=False)
     if not re.fullmatch(r"[A-Za-z][A-Za-z0-9_-]*", name):
@@ -160,6 +169,8 @@ def _validate_table_grid(rows: list[list[dict[str, Any]]], width: int, path: str
             missing = sum(not column for column in active)
             raise DocumentError(f"{path}[{y}] leaves {missing} grid column(s) unaccounted for")
         occupied = [max(0, remaining - 1) for remaining in occupied]
+    if any(occupied):
+        raise DocumentError(f"{path} end inside the row span of a cell")
 
 
 @dataclass(frozen=True)
@@ -268,7 +279,7 @@ class Block:
                 alignments = obj["alignments"]
                 if not isinstance(alignments, list) or len(alignments) != len(headers):
                     raise DocumentError(f"{path}.alignments must have one entry per column")
-                if any(value not in {"left", "right", "center"} for value in alignments):
+                if any(value not in ("left", "right", "center") for value in alignments):
                     raise DocumentError(f"{path}.alignments entries must be left, right, or center")
                 data["alignments"] = tuple(alignments)
             if "caption" in obj:
@@ -322,10 +333,7 @@ class Provenance:
             if (
                 not isinstance(raw_bbox, list)
                 or len(raw_bbox) != 4
-                or any(
-                    not isinstance(n, (int, float)) or isinstance(n, bool) or not math.isfinite(n)
-                    for n in raw_bbox
-                )
+                or not all(_finite(n) for n in raw_bbox)
             ):
                 raise DocumentError(f"{path}.bbox must contain four numbers")
             bbox = (
@@ -339,12 +347,7 @@ class Provenance:
         confidence = None
         if "confidence" in obj:
             raw_confidence = obj["confidence"]
-            if (
-                not isinstance(raw_confidence, (int, float))
-                or isinstance(raw_confidence, bool)
-                or not math.isfinite(raw_confidence)
-                or not 0 <= raw_confidence <= 1
-            ):
+            if not _finite(raw_confidence) or not 0 <= raw_confidence <= 1:
                 raise DocumentError(f"{path}.confidence must be between 0 and 1")
             confidence = float(raw_confidence)
         raw_warnings = obj.get("warnings", [])
@@ -377,7 +380,7 @@ class Document:
             {"version", "title", "author", "language", "blocks", "provenance", "diagnostics"},
             "document",
         )
-        if obj.get("version") != 1:
+        if obj.get("version") != 1 or isinstance(obj["version"], bool):
             raise DocumentError("document.version must be 1")
         raw_blocks = obj.get("blocks")
         if not isinstance(raw_blocks, list):

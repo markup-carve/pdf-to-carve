@@ -17,7 +17,7 @@ from .extract import text_coverage as pymupdf_text_coverage
 from .layout import _pymupdf, evidence_prompt
 from .layout import extract_embedded_images as pymupdf_extract_images
 from .layout import positioned_text as pymupdf_positioned_text
-from .model import HUMAN_CORRECTED_WARNING, Document
+from .model import HUMAN_CORRECTED_WARNING, Document, DocumentError
 from .pdfium_backend import extract_embedded_images as pdfium_extract_images
 from .pdfium_backend import extract_text_pdf as pdfium_extract_text
 from .pdfium_backend import positioned_text as pdfium_positioned_text
@@ -460,6 +460,8 @@ def convert(path: Path, options: ConversionOptions | None = None) -> ConversionR
                 prompt=f"{SYSTEM_PROMPT}\n{context or ''}",
             )
             raw = cache.get(key) if cache and options.use_cache else None
+            if raw is not None and not _valid(raw):
+                raw = None  # An older version stored it unchecked.
             cache_miss = raw is None
             if raw is None:
                 if options.provider == "codex-cli":
@@ -475,6 +477,8 @@ def convert(path: Path, options: ConversionOptions | None = None) -> ConversionR
                         retries=options.retries,
                         context=context,
                     )
+            if cache_miss:
+                Document.from_json(raw)
             if cache and options.use_cache and cache_miss:
                 cache_write = (cache, key, raw)
             if selected == "hybrid" and baseline is not None:
@@ -496,6 +500,14 @@ def convert(path: Path, options: ConversionOptions | None = None) -> ConversionR
     return ConversionResult(
         source, document, selected, diagnostics, _document_warnings(document), source_format
     )
+
+
+def _valid(raw: dict[str, Any]) -> bool:
+    try:
+        Document.from_json(raw)
+    except DocumentError:
+        return False
+    return True
 
 
 def convert_json(

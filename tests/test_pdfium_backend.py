@@ -2,10 +2,12 @@ from pathlib import Path
 from typing import Any
 
 import pymupdf
+import pypdfium2 as pdfium
 import pytest
 
 from pdf_to_carve.pdfium_backend import (
     _bordered_spanning_table,
+    _objects,
     extract_embedded_images,
     extract_text_pdf,
     positioned_text,
@@ -235,6 +237,85 @@ def test_pdfium_recovers_bordered_row_and_column_spans(tmp_path: Path) -> None:
     assert table["type"] == "table"
     assert table["rows"][0][0]["rowspan"] == 2
     assert table["rows"][1][0]["colspan"] == 2
+
+
+def test_code_keeps_the_leading_spaces_of_the_pdf(tmp_path: Path) -> None:
+    lines = ["if ready:", "    print(1)", "        deep(2)", "  x = 1", "end"]
+    pdf = tmp_path / "code.pdf"
+    document = pymupdf.open()
+    page = document.new_page()
+    for index, line in enumerate(lines):
+        page.insert_text((60, 150 + 15 * index), line, fontsize=11, fontname="cour")
+    document.save(pdf)
+    document.close()
+    (block,) = extract_text_pdf(pdf)["blocks"]
+    assert block == {"type": "code_block", "text": "\n".join(lines)}
+
+
+def _indents(tmp_path: Path, content: str) -> list[int]:
+    pdf = tmp_path / "code.pdf"
+    document = pymupdf.open()
+    page = document.new_page()
+    page.insert_font(fontname="cour")
+    stream = document.get_new_xref()
+    document.update_object(stream, "<<>>")
+    document.update_stream(stream, content.encode())
+    page.set_contents(stream)
+    document.save(pdf)
+    document.close()
+    with pdfium.PdfDocument(pdf) as opened:
+        return [
+            len(run["indent"])
+            for row in _objects(opened[0])
+            for run in row.get("runs", [row])
+            if "indent" in run
+        ]
+
+
+@pytest.mark.parametrize("operators", ["1 Tc", "0.5 0 0 0.5 0 0 cm", "0 1 -1 0 500 0 cm"])
+def test_code_indentation_ignores_spacing_scale_and_rotation(
+    tmp_path: Path, operators: str
+) -> None:
+    lines = ["if ready {", "    print", "    done"]
+    text = " ".join(f"1 0 0 1 60 {600 - 15 * i} Tm ({line}) Tj" for i, line in enumerate(lines))
+    font = "BT /cour 11 Tf"
+    start = f"{operators} {font}" if "cm" in operators else f"{font} {operators}"
+    assert _indents(tmp_path, f"q {start} {text} ET Q") == [4, 4]
+
+
+@pytest.mark.parametrize(
+    ("text", "expected"),
+    [
+        ("(    x = 1) Tj 0 -15 Td (        y = 2) Tj", [4, 8]),
+        ("(    }) Tj", [4]),
+        ("1 Tc (    go) Tj", [4]),
+        ("-1 Tc (    print) Tj", [4]),
+        ("(    x  =  1) Tj", [4]),
+        ("[(    p) 150 (rint)] TJ", [4]),
+        ("[(    ab) 150 (c)] TJ", [4]),
+        (
+            "0.5 0 0 0.5 60 615 Tm (head) Tj 1 0 0 1 60 600 Tm (    go) Tj 0 -15 Td (    }) Tj",
+            [4, 4],
+        ),
+        ("(a) Tj 0 -450 Td 3 Tc (long line) Tj 0 435 Td 0 Tc (    }) Tj", [4]),
+    ],
+)
+def test_code_indentation_uses_the_usual_advance(
+    tmp_path: Path, text: str, expected: list[int]
+) -> None:
+    assert _indents(tmp_path, f"BT /cour 11 Tf 60 600 Td {text} ET") == expected
+
+
+def test_code_indentation_in_an_embedded_page(tmp_path: Path) -> None:
+    source = pymupdf.open()
+    source.new_page().insert_text((60, 150), "    }", fontsize=11, fontname="cour")
+    document = pymupdf.open()
+    page = document.new_page()
+    page.show_pdf_page(pymupdf.Rect(0, 0, page.rect.width / 2, page.rect.height / 2), source)
+    document.save(tmp_path / "form.pdf")
+    with pdfium.PdfDocument(tmp_path / "form.pdf") as opened:
+        (row,) = _objects(opened[0])
+    assert row["indent"] == "    "
 
 
 def _cell_item(text: str, bbox: list[float]) -> dict[str, Any]:

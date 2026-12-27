@@ -5,6 +5,7 @@ from __future__ import annotations
 import ctypes
 import hashlib
 import json
+import math
 import os
 import re
 import statistics
@@ -137,6 +138,70 @@ def _drop_out_of_range_internal_links(objects: list[list[dict[str, Any]]], pages
     return dropped
 
 
+def _object_key(item: Any) -> int | None:
+    return ctypes.cast(item, ctypes.c_void_p).value
+
+
+def _indentations(text_page: pdfium.PdfTextPage) -> dict[int | None, int]:
+    """Count the columns before the first visible glyph of each text object.
+
+    Gap and advance are distances on the page, so scale and rotation of the text
+    apply to both alike. The advance is the lower median of the glyph pairs, which
+    includes character spacing and skips collapsed spaces inside the line. With
+    fewer than three pairs it is at least about the width of the first glyph,
+    because one pair moved together would decide alone.
+    """
+    first: dict[int | None, tuple[float, float]] = {}
+    gaps: dict[int | None, float] = {}
+    widths: dict[int | None, float] = {}
+    advances: dict[int | None, list[float]] = {}
+    x, y = ctypes.c_double(), ctypes.c_double()
+    box = pdfium.raw.FS_RECTF()
+    previous: tuple[int | None, tuple[float, float]] = (None, (0.0, 0.0))
+    for index in range(text_page.count_chars()):
+        key = _object_key(pdfium.raw.FPDFText_GetTextObject(text_page.raw, index))
+        if key is None:
+            continue
+        pdfium.raw.FPDFText_GetCharOrigin(text_page.raw, index, x, y)
+        origin = (x.value, y.value)
+        start = first.setdefault(key, origin)
+        if key in gaps:
+            if previous[0] == key:
+                advances[key].append(math.dist(previous[1], origin))
+        elif not chr(pdfium.raw.FPDFText_GetUnicode(text_page.raw, index)).isspace():
+            gaps[key] = math.dist(start, origin)
+            advances[key] = []
+            pdfium.raw.FPDFText_GetLooseCharBox(text_page.raw, index, box)
+            upright = abs(origin[0] - start[0]) >= abs(origin[1] - start[1])
+            widths[key] = box.right - box.left if upright else box.top - box.bottom
+        previous = (key, origin)
+    columns = {}
+    for key, gap in gaps.items():
+        advance = statistics.median_low(advances[key] or [0.0])
+        if len(advances[key]) < 3 and advance < abs(widths[key]) * 0.9:
+            advance = abs(widths[key])
+        if advance > 0:
+            columns[key] = round(gap / advance)
+    return columns
+
+
+def _indent(fragments: list[dict[str, Any]], text_page: pdfium.PdfTextPage) -> None:
+    """Restore the run of leading spaces that PDFium reports as one."""
+    keys = [fragment.pop("object") for fragment in fragments]
+    indented = [
+        (fragment, key)
+        for fragment, key in zip(fragments, keys, strict=True)
+        if fragment["monospace"] and fragment["text"][:1].isspace()
+    ]
+    if not indented:
+        return
+    columns = _indentations(text_page)
+    for fragment, key in indented:
+        text = fragment["text"]
+        leading = text[: len(text) - len(text.lstrip())]
+        fragment["indent"] = leading if "\t" in leading else " " * columns.get(key, len(leading))
+
+
 def _objects(page: pdfium.PdfPage) -> list[dict[str, Any]]:
     """Return text objects in visual column-major order and top-left coordinates."""
     height = page.get_height()
@@ -164,9 +229,11 @@ def _objects(page: pdfium.PdfPage) -> list[dict[str, Any]]:
                 "monospace": any(
                     name in base_font or name in family for name in ("mono", "courier")
                 ),
+                "object": _object_key(item.raw),
             }
             _decorate_fragment(fragment, links, paths)
             fragments.append(fragment)
+        _indent(fragments, text_page)
         rows: list[dict[str, Any]] = []
         for item in fragments:
             if not rows:
@@ -1235,7 +1302,7 @@ def extract_text_pdf(
                             run["monospace"] for run in candidate["runs"]
                         ):
                             break
-                        lines.append(candidate["text"])
+                        lines.append(candidate.get("indent", "") + candidate["text"])
                         index += 1
                     text = "\n".join(lines)
                     block = {"type": "code_block", "text": text}

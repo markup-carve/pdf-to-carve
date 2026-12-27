@@ -267,6 +267,7 @@ def test_hidden_chart_title_stays_text() -> None:
         ("Jan -.5 Feb 20.5", ["Jan", "Feb"], [5, 20.5]),
         ("Jan (10) Feb 20.5", ["Jan", "Feb"], [10, 20.5]),
         ("Jan -10 Feb 20", ["Jan", "Feb"], ["\N{MINUS SIGN}10", 20]),
+        ("Jan \N{FULLWIDTH DIGIT ONE}", ["Jan"], ["\N{FULLWIDTH DIGIT ONE}"]),
         ("\N{VULGAR FRACTION ONE HALF} 1", ["\N{VULGAR FRACTION ONE HALF}"], [1]),
     ],
 )

@@ -115,7 +115,7 @@ def _chart_evidence(source: str) -> tuple[Counter[str], list[list[str]]] | None:
             return None
     except (ValueError, KeyError, TypeError, AttributeError, RecursionError):
         return None
-    if not all(re.fullmatch(r"-?\d+(\.\d+)?", value) for value in values):
+    if not all(re.fullmatch(r"-?[0-9]+(\.[0-9]+)?", value) for value in values):
         return None
     if not labels or not all(any(char.isalpha() for char in label) for label in labels):
         return None

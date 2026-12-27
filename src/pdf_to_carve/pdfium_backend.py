@@ -886,7 +886,9 @@ def _plain(nodes: list[dict[str, Any]]) -> str:
 def _caption_key(table: dict[str, Any]) -> str:
     text = _plain(table["caption"]).casefold()
     return re.sub(
-        r"[\s,;:(\[\u2013-]*\b(?:continued|cont(?:inuation|'d|d)?)\b[\s.)\]]*$", "", text
+        r"[\s,;:|/(\[\u00b7\u2013\u2014-]*\b(?:continued|cont(?:inuation|'d|d)?)\b[\s.)\]]*$",
+        "",
+        text,
     ).strip(" .")
 
 

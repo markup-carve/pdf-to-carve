@@ -10,11 +10,12 @@ import pytest
 from PIL import Image
 
 from pdf_to_carve.cli import main
-from pdf_to_carve.pdfium_backend import _asset_source
+from pdf_to_carve.pdfium_backend import _asset_source, _caption_key
 from pdf_to_carve.pipeline import (
     ConversionOptions,
     ConversionResult,
     _baseline_prompt,
+    _restore_sources,
     convert,
 )
 
@@ -163,14 +164,30 @@ def test_tables_with_different_captions_stay_separate(tmp_path: Path) -> None:
     assert result.source.endswith("| B | 4 |\n^ Table 2: Pears\n")
 
 
-@pytest.mark.parametrize("caption", ["Table 1: Apples", "Table 1: Apples (kg)"])
-def test_table_with_a_continued_caption_is_merged(tmp_path: Path, caption: str) -> None:
+@pytest.mark.parametrize(
+    ("caption", "marker"),
+    [
+        ("Table 1: Apples", " (continued)"),
+        ("Table 1: Apples (kg)", " (continued)"),
+        ("Table 1: Apples", " - continued"),
+    ],
+)
+def test_table_with_a_continued_caption_is_merged(
+    tmp_path: Path, caption: str, marker: str
+) -> None:
     result = _convert(
         tmp_path,
         _table("1", "2", caption),
-        _table("3", "4", f"{caption} (continued)"),
+        _table("3", "4", f"{caption}{marker}"),
     )
     assert result.source.endswith(f"| B | 2 |\n| A | 3 |\n| B | 4 |\n^ {caption}\n")
+
+
+@pytest.mark.parametrize("dash", ["-", "\N{EN DASH}", "\N{EM DASH}"])
+def test_a_dash_before_continued_is_no_part_of_the_caption(dash: str) -> None:
+    caption = {"caption": [{"type": "text", "text": f"Table 1: Apples {dash} continued"}]}
+    plain = {"caption": [{"type": "text", "text": "Table 1: Apples"}]}
+    assert _caption_key(caption) == _caption_key(plain)
 
 
 def test_large_page_count_is_page_furniture(tmp_path: Path) -> None:
@@ -183,6 +200,9 @@ def test_provider_prompt_names_no_local_folder() -> None:
     prompt = _baseline_prompt({"version": 1, "blocks": [figure]})
     assert "images/page-1-raster-1.png" in prompt
     assert "client-name" not in prompt
+    answer = {"version": 1, "blocks": [{**figure, "src": "images/page-1-raster-1.png"}, None]}
+    restored = _restore_sources({"version": 1, "blocks": [figure]}, answer)
+    assert restored["blocks"] == [figure, None]
 
 
 def test_asset_on_another_drive_gets_an_absolute_reference(

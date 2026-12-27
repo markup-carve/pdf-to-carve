@@ -146,6 +146,29 @@ class ConversionResult:
         return MigrationReport(2, self.source_format, findings)
 
 
+def _short_source(source: str) -> str:
+    return "/".join(source.split("/")[-2:])
+
+
+def _restore_sources(baseline: dict[str, Any], answer: dict[str, Any]) -> dict[str, Any]:
+    """Put back the asset paths that `_baseline_prompt` shortened."""
+    sources = {
+        _short_source(block["src"]): block["src"]
+        for block in baseline["blocks"]
+        if block["type"] == "figure"
+    }
+    blocks = answer.get("blocks")
+    if not sources or not isinstance(blocks, list):
+        return answer
+    restored = [
+        {**block, "src": sources.get(block["src"], block["src"])}
+        if isinstance(block, dict) and isinstance(block.get("src"), str)
+        else block
+        for block in blocks
+    ]
+    return {**answer, "blocks": restored}
+
+
 def _baseline_prompt(document: dict[str, Any], max_bytes: int = 60_000) -> str:
     """Return valid, bounded baseline JSON for visual repair guidance."""
 
@@ -164,7 +187,7 @@ def _baseline_prompt(document: dict[str, Any], max_bytes: int = 60_000) -> str:
     for block in document.get("blocks", []):
         if block.get("type") == "figure":
             # Folder names of this computer are no business of the provider.
-            block = {**block, "src": "/".join(block["src"].split("/")[-2:])}
+            block = {**block, "src": _short_source(block["src"])}
         candidate = {**envelope, "blocks": [*envelope["blocks"], block], "truncated": True}
         if size(candidate) > max_bytes:
             truncated = True
@@ -429,7 +452,7 @@ def convert(path: Path, options: ConversionOptions | None = None) -> ConversionR
             if cache and options.use_cache and cache_miss:
                 cache_write = (cache, key, raw)
             if selected == "hybrid" and baseline is not None:
-                raw = reconcile_hybrid(baseline, raw)
+                raw = reconcile_hybrid(baseline, _restore_sources(baseline, raw))
     if (
         options.assets_dir
         and is_pdf

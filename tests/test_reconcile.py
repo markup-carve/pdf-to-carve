@@ -374,10 +374,11 @@ def test_chart_starts_come_in_order_and_on_demand() -> None:
     assert next(index._chart_starts(Counter(["Jan"]), 1)) == 1
 
 
-def test_a_title_the_chart_does_not_show_stays_text() -> None:
+@pytest.mark.parametrize("display", [{}, {"display": 0}])
+def test_a_title_the_chart_does_not_show_stays_text(display: dict[str, int]) -> None:
     blocks = _label_blocks("Mar 30 9", "Sales Costs", "Jan 10 5 Feb 20 8")
     chart = json.loads(_series_chart(Sales=[10, 20], Costs=[5, 8]))
-    chart["options"] = {"plugins": {"title": {"text": "Mar 30 9"}}}
+    chart["options"] = {"plugins": {"title": {"text": "Mar 30 9", **display}}}
     result = _reconcile_code(blocks, "chart", json.dumps(chart))
     assert result[0] == blocks[0]
     assert [block["type"] for block in result] == ["paragraph", "code_block"]

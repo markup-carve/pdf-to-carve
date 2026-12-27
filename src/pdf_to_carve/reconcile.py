@@ -91,8 +91,8 @@ def _chart_titles(value: Any) -> list[str]:
         return [text for item in value for text in _chart_titles(item)]
     if not isinstance(value, dict) or value.get("display") is False:
         return []
-    # A title of Chart.js is hidden unless `display` says otherwise.
-    texts = value.get("text", []) if value.get("display") else []
+    # A title of Chart.js is hidden unless `display` says otherwise. Numbers are strings here.
+    texts = value.get("text", []) if value.get("display") is True else []
     texts = texts if isinstance(texts, list) else [texts]
     return [text for text in texts if isinstance(text, str)] + [
         text for key, item in value.items() if key != "text" for text in _chart_titles(item)

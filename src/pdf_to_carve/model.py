@@ -59,6 +59,15 @@ def _string(value: Any, path: str, *, empty: bool = True) -> str:
     return value
 
 
+def _finite(value: Any) -> bool:
+    if not isinstance(value, (int, float)) or isinstance(value, bool):
+        return False
+    try:
+        return math.isfinite(value)
+    except OverflowError:  # An integer beyond the range of a float.
+        return False
+
+
 def _name(value: Any, path: str) -> str:
     name = _string(value, path, empty=False)
     if not re.fullmatch(r"[A-Za-z][A-Za-z0-9_-]*", name):
@@ -324,10 +333,7 @@ class Provenance:
             if (
                 not isinstance(raw_bbox, list)
                 or len(raw_bbox) != 4
-                or any(
-                    not isinstance(n, (int, float)) or isinstance(n, bool) or not math.isfinite(n)
-                    for n in raw_bbox
-                )
+                or not all(_finite(n) for n in raw_bbox)
             ):
                 raise DocumentError(f"{path}.bbox must contain four numbers")
             bbox = (
@@ -341,12 +347,7 @@ class Provenance:
         confidence = None
         if "confidence" in obj:
             raw_confidence = obj["confidence"]
-            if (
-                not isinstance(raw_confidence, (int, float))
-                or isinstance(raw_confidence, bool)
-                or not math.isfinite(raw_confidence)
-                or not 0 <= raw_confidence <= 1
-            ):
+            if not _finite(raw_confidence) or not 0 <= raw_confidence <= 1:
                 raise DocumentError(f"{path}.confidence must be between 0 and 1")
             confidence = float(raw_confidence)
         raw_warnings = obj.get("warnings", [])

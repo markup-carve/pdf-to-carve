@@ -137,6 +137,22 @@ def test_invalid_documents_fail_closed(raw: object, message: str) -> None:
             },
             "rows end inside the row span",
         ),
+        (
+            {
+                "version": 1,
+                "blocks": [{"type": "page_break"}],
+                "provenance": [{"block": 0, "page": 1, "confidence": 10**309}],
+            },
+            "confidence must be between 0 and 1",
+        ),
+        (
+            {
+                "version": 1,
+                "blocks": [{"type": "page_break"}],
+                "provenance": [{"block": 0, "page": 1, "bbox": [0, 0, 1, 10**309]}],
+            },
+            "bbox must contain four numbers",
+        ),
     ],
 )
 def test_loose_documents_fail_closed(raw: object, message: str) -> None:

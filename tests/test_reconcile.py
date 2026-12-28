@@ -561,6 +561,13 @@ def test_a_title_may_be_a_year_that_stands_alone(series: dict[str, list[int]]) -
     assert block["language"] == "chart"
 
 
+def test_paragraphs_of_a_quote_do_not_make_one_name() -> None:
+    quote = {"type": "quote", "content": [_line("Sales"), _line("5")]}
+    blocks = [quote, _line("Jan 10"), _line("Feb 20")]
+    source = _plain_chart(["Jan", "Feb"], **{"Sales 5": [10, 20]})
+    assert _reconcile_code(blocks, "chart", source) == blocks
+
+
 def test_a_numbered_name_must_stand_outside_the_data() -> None:
     order = [reconcile._Part([word], False) for word in ("A", "1")]
     cell = reconcile._Cell(["A", "1"], True)

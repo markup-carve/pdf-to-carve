@@ -11,6 +11,8 @@ from collections.abc import Iterator
 from functools import cached_property
 from typing import Any, NamedTuple
 
+from .model import INLINE_TYPES
+
 _TEXT_FIELDS = (
     "content",
     "children",
@@ -122,7 +124,7 @@ def _chart_cells(value: Any) -> list[_Cell]:
         ]
     if not isinstance(value, list):
         cells = [_Cell(_chart_words(value), True)]
-    elif any(isinstance(item, dict) and "type" in item for item in value):
+    elif any(isinstance(item, dict) and item.get("type") in INLINE_TYPES for item in value):
         cells = [_Cell([], True)]
         for index, item in enumerate(value):
             if words := _chart_words(item):

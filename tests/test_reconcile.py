@@ -403,3 +403,167 @@ def test_table_with_every_dataset_stays_a_table() -> None:
     blocks = [*_label_blocks("By month"), table]
     source = _series_chart(Sales=[10, 20], Costs=[5, 8])
     assert _reconcile_code(blocks, "chart", source) == blocks
+
+
+def _line(*items: str) -> dict[str, Any]:
+    """Return a line of items the way the PDFium backend extracts it."""
+    content = [node for item in items for node in (*text(" "), *text(item))][1:]
+    return {"type": "paragraph", "content": content}
+
+
+def _table(*rows: tuple[str, ...]) -> dict[str, Any]:
+    headers, *body = [[text(cell) for cell in row] for row in rows]
+    return {"type": "table", "headers": headers, "rows": body}
+
+
+def _plain_chart(labels: list[str], title: str | None = None, **series: list[int]) -> str:
+    datasets = [{"label": name, "data": values} for name, values in series.items()]
+    options = {"plugins": {"title": {"display": title is not None, "text": title}}}
+    data = {"labels": labels, "datasets": datasets}
+    return json.dumps({"type": "bar", "data": data, "options": options})
+
+
+@pytest.mark.parametrize(
+    "blocks",
+    [
+        [_line("Sales"), _line("Jan 10 Feb 20 30")],
+        [_line("Sales"), _line("Jan 10"), _line("Feb 20 30")],
+        [_line("Sales"), _line("Jan 10"), _line("Feb 20"), _line("30")],
+        [_line("Sales"), _line("Jan Feb 20"), _line("10 30")],
+        [_line("Sales"), _line("Jan", "10", "Feb", "20", "30")],
+        [_line("Sales"), _table(("Jan", "10"), ("Feb", "20 30"))],
+    ],
+)
+def test_a_label_of_one_dataset_cannot_hide_a_value(blocks: list[dict[str, Any]]) -> None:
+    source = _plain_chart(["Jan", "Feb 20"], Sales=[10, 30])
+    assert _reconcile_code(blocks, "chart", source) == blocks
+
+
+@pytest.mark.parametrize(
+    "blocks",
+    [
+        [_line("Sales"), _line("Jan 1", "10"), _line("Feb 20", "30")],
+        [_line("Sales"), _line("Jan 1"), _line("10"), _line("Feb 20"), _line("30")],
+        [_line("Sales"), _line("10"), _line("30"), _line("Jan 1", "Feb 20")],
+        [_line("Sales"), _table(("Jan 1", "10"), ("Feb 20", "30"))],
+    ],
+)
+def test_numbered_labels_apart_from_the_values_make_a_chart(blocks: list[dict[str, Any]]) -> None:
+    source = _plain_chart(["Jan 1", "Feb 20"], Sales=[10, 30])
+    assert _reconcile_code(blocks, "chart", source) == [
+        {"type": "code_block", "language": "chart", "text": source}
+    ]
+
+
+@pytest.mark.parametrize(
+    "blocks",
+    [
+        [_line("Sales 2024", "Costs 2024"), _line("Jan 10 5"), _line("Feb 20 8")],
+        [_line("Sales 2024", "Costs 2024"), _table(("Jan", "10", "5"), ("Feb", "20", "8"))],
+        [_line("Jan Feb"), _line("Sales 2024", "10", "20"), _line("Costs 2024", "5", "8")],
+        [_line("Jan 10 5"), _line("Feb 20 8"), _line("Sales 2024"), _line("Costs 2024")],
+        [_line("Sales 2024 Costs 2024"), _line("Jan 10 5"), _line("Feb 20 8")],
+        [_line("Jan 10 5"), _line("Feb 20 8"), _line("Sales 2024 Costs 2024")],
+    ],
+)
+def test_numbered_dataset_names_make_a_chart(blocks: list[dict[str, Any]]) -> None:
+    source = _plain_chart(["Jan", "Feb"], **{"Sales 2024": [10, 20], "Costs 2024": [5, 8]})
+    assert _reconcile_code(blocks, "chart", source) == [
+        {"type": "code_block", "language": "chart", "text": source}
+    ]
+
+
+def test_table_with_numbered_dataset_names_stays_a_table() -> None:
+    table = _table(("Month", "Sales 2024", "Costs 2024"), ("Jan", "10", "5"), ("Feb", "20", "8"))
+    source = _plain_chart(["Jan", "Feb"], "Month", **{"Sales 2024": [10, 20], "Costs 2024": [5, 8]})
+    assert _reconcile_code([table], "chart", source) == [table]
+
+
+@pytest.mark.parametrize(
+    ("name", "title", "last"),
+    [("Sales 5", None, "5"), ("Sales", "Total 5", "Total Feb 20 5")],
+)
+def test_a_name_or_title_cannot_hide_a_value(name: str, title: str | None, last: str) -> None:
+    blocks = [_line("Sales"), _line("Jan 10"), _line("Feb 20"), _line(last)]
+    if "Feb" in last:
+        del blocks[2]
+    source = _plain_chart(["Jan", "Feb"], title, **{name: [10, 20]})
+    assert _reconcile_code(blocks, "chart", source) == blocks
+
+
+def test_a_numbered_name_and_title_of_one_dataset_make_a_chart() -> None:
+    blocks = [_line("Report 2024"), _line("Jan 10 Feb 20"), _line("Sales 2024")]
+    source = _plain_chart(["Jan", "Feb"], "Report 2024", **{"Sales 2024": [10, 20]})
+    (block,) = _reconcile_code(blocks, "chart", source)
+    assert block["language"] == "chart"
+
+
+def test_chart_cells_keep_the_words_of_a_block() -> None:
+    table = _table(("A 1", "B"), ("", "2 3"))
+    table["rows"][0][1] = {"content": table["rows"][0][1], "colspan": 2}
+    table["caption"] = [*text("Table"), {"type": "strong", "children": text("4")}]
+
+    def words(block: dict[str, Any]) -> list[list[str]]:
+        return [cell.words for cell in reconcile._chart_cells(block)]
+
+    assert words(table) == [["A", "1"], ["B"], ["2", "3"], ["Table", "4"]]
+    items = {"type": "list", "items": [{"content": text("A 1")}, {"content": text("B")}]}
+    assert words(items) == [["A", "1"], ["B"]]
+    assert words({"type": "code_block", "text": "A 1\nB"}) == [["A", "1", "B"]]
+
+
+def test_a_space_between_styled_runs_does_not_set_a_label_apart() -> None:
+    nodes = [{"type": "strong", "children": text(run)} for run in ("Jan", "10", "Feb 20", "30")]
+    content = [node for run in nodes for node in (*text(" "), run)][1:]
+    blocks = [_line("Sales"), {"type": "paragraph", "content": content}]
+    source = _plain_chart(["Jan", "Feb 20"], Sales=[10, 30])
+    assert _reconcile_code(blocks, "chart", source) == blocks
+    mixed = [nodes[0], *text(" "), *text("10"), *text(" "), nodes[2], *text(" "), nodes[3]]
+    assert reconcile._chart_cells(mixed) == [
+        (["Jan"], True),
+        (["10"], True),
+        (["Feb", "20", "30"], False),
+    ]
+    assert reconcile._chart_cells([*text(" "), nodes[2], *text(" ")]) == [(["Feb", "20"], True)]
+
+
+def test_separate_styled_items_do_not_make_one_label() -> None:
+    def row(label: str, value: str, *rest: str) -> dict[str, Any]:
+        bold = [{"type": "strong", "children": text(item)} for item in (label, value)]
+        tail = [node for item in rest for node in (*text(" "), *text(item))]
+        return {"type": "paragraph", "content": [bold[0], *text(" "), bold[1], *tail]}
+
+    blocks = [_line("Sales", "Costs"), row("Jan", "10", "5", "8"), row("Feb", "20", "6", "9")]
+    source = _plain_chart(["Jan 10", "Feb 20"], Sales=[5, 6], Costs=[8, 9])
+    assert _reconcile_code(blocks, "chart", source) == blocks
+
+
+def test_the_lines_of_a_title_are_one_text() -> None:
+    blocks = [_line("Report 2024"), _line("Sales"), _line("Jan 5"), _line("Feb 6")]
+    chart = json.loads(_plain_chart(["Jan", "Feb"], "x", Sales=[5, 6]))
+    chart["options"]["plugins"]["title"]["text"] = ["Report", "2024"]
+    (block,) = _reconcile_code(blocks, "chart", json.dumps(chart))
+    assert block["language"] == "chart"
+
+
+def test_a_joined_legend_needs_a_number_in_every_name() -> None:
+    blocks = [_line("Sales 9 Costs"), _line("Jan 10 5"), _line("Feb 20 8")]
+    source = _plain_chart(["Jan", "Feb"], **{"Sales 9": [10, 20], "Costs": [5, 8]})
+    assert _reconcile_code(blocks, "chart", source) == blocks
+
+
+@pytest.mark.parametrize("series", [{"Sales": [10, 20]}, {"Sales": [10, 20], "Costs": [5, 8]}])
+def test_a_title_may_be_a_year_that_stands_alone(series: dict[str, list[int]]) -> None:
+    rows = zip(["Jan", "Feb"], *series.values(), strict=True)
+    blocks = [_line("2024"), _line(*series), *(_line(*map(str, row)) for row in rows)]
+    source = _plain_chart(["Jan", "Feb"], "2024", **series)
+    (block,) = _reconcile_code(blocks, "chart", source)
+    assert block["language"] == "chart"
+
+
+def test_a_numbered_name_must_stand_outside_the_data() -> None:
+    order = [reconcile._Part([word], False) for word in ("A", "1")]
+    cell = reconcile._Cell(["A", "1"], True)
+    assert not reconcile._states([cell], order, [["A", "1"]])
+    assert reconcile._states([cell, cell], order, [["A", "1"]])
+    assert not reconcile._states([cell, cell], order, [["A", "1"], ["A", "1"]])

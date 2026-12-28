@@ -501,7 +501,7 @@ def test_a_numbered_name_and_title_of_one_dataset_make_a_chart() -> None:
 def test_chart_cells_keep_the_words_of_a_block() -> None:
     table = _table(("A 1", "B"), ("", "2 3"))
     table["rows"][0][1] = {"content": table["rows"][0][1], "colspan": 2}
-    table["caption"] = [*text("Table"), {"type": "strong", "children": text("4")}]
+    table["caption"] = [*text("Table "), {"type": "strong", "children": text("4")}]
 
     def words(block: dict[str, Any]) -> list[list[str]]:
         return [cell.words for cell in reconcile._chart_cells(block)]
@@ -566,6 +566,48 @@ def test_paragraphs_of_a_quote_do_not_make_one_name() -> None:
     blocks = [quote, _line("Jan 10"), _line("Feb 20")]
     source = _plain_chart(["Jan", "Feb"], **{"Sales 5": [10, 20]})
     assert _reconcile_code(blocks, "chart", source) == blocks
+
+
+def _styled(kind: str, *children: dict[str, Any]) -> dict[str, Any]:
+    return {"type": kind, "children": list(children)}
+
+
+@pytest.mark.parametrize("kind", ["strong", "superscript"])
+def test_a_number_with_a_styled_digit_is_not_two_values(kind: str) -> None:
+    def row(start: str, end: str) -> dict[str, Any]:
+        return {"type": "paragraph", "content": [*text(start), _styled(kind, *text(end))]}
+
+    blocks = [_line("Sales 2024", "Costs 2024"), row("Jan 10", "5"), row("Feb 20", "8")]
+    source = _plain_chart(["Jan", "Feb"], **{"Sales 2024": [10, 20], "Costs 2024": [5, 8]})
+    assert _reconcile_code(blocks, "chart", source) == blocks
+
+
+@pytest.mark.parametrize(
+    ("nodes", "words"),
+    [
+        ([*text("Jan 10"), _styled("strong", *text("5"))], ["Jan", "105"]),
+        ([*text("10"), _styled("superscript", *text("2"))], ["10^2"]),
+        ([*text("10"), _styled("strong", _styled("superscript", *text("2")))], ["10^2"]),
+        ([*text("CO"), _styled("subscript", *text("2")), *text(" 7")], ["CO2", "7"]),
+        ([*text("10"), _styled("footnote", *text("2 b"))], ["10", "2", "b"]),
+    ],
+)
+def test_chart_cells_split_styled_text_at_spaces_only(
+    nodes: list[dict[str, Any]], words: list[str]
+) -> None:
+    assert reconcile._chart_cells(nodes) == [(words, True)]
+
+
+def test_an_outer_style_does_not_make_an_item_clear() -> None:
+    inner = [
+        _styled("emphasis", *text("Jan")),
+        *text(" "),
+        _styled("emphasis", *text("10")),
+    ]
+    assert reconcile._chart_cells(inner) == [(["Jan", "10"], False)]
+    assert reconcile._chart_cells([_styled("strong", *inner)]) == [(["Jan", "10"], False)]
+    edge = [*text("Jan"), _styled("strong", *text(" "), inner[2])]
+    assert reconcile._chart_cells(edge) == [(["Jan", "10"], False)]
 
 
 def test_a_numbered_name_must_stand_outside_the_data() -> None:

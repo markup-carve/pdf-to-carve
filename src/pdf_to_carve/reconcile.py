@@ -88,6 +88,35 @@ def _chart_words(value: Any) -> list[str]:
     return _text(value).replace("\N{MINUS SIGN}", "-").split()
 
 
+# Marks in the text of inline nodes. `str.split` and `str.strip` take the first two as spaces.
+_APART = "\x1f"
+_UNCLEAR = "\x1e"
+_SCRIPT = "\x01"
+
+
+def _marked_text(nodes: list[Any]) -> str:
+    """Return the text of inline nodes; nodes without a space between them share a word."""
+    parts = []
+    for index, node in enumerate(nodes):
+        if not isinstance(node, dict):
+            parts.append(_text(node))
+            continue
+        kind = node.get("type")
+        text = node.get("text")
+        if not isinstance(text, str):
+            text = _marked_text(node.get("children", []))
+            if kind == "footnote":
+                text = f" {text} "
+            elif kind in {"superscript", "subscript"}:
+                text = _SCRIPT + text + _SCRIPT
+        elif not text.strip():
+            beside = nodes[max(index - 1, 0) : index] + nodes[index + 1 : index + 2]
+            plain = any(isinstance(item, dict) and item.get("type") == "text" for item in beside)
+            text = (_APART if plain else _UNCLEAR) if text else ""
+        parts.append(text)
+    return "".join(parts)
+
+
 def _chart_titles(value: Any) -> list[str]:
     """Return the visible `text` options of a chart, such as its title."""
     if isinstance(value, list):
@@ -125,17 +154,12 @@ def _chart_cells(value: Any) -> list[_Cell]:
     if not isinstance(value, list):
         cells = [_Cell(_chart_words(value), True)]
     elif any(isinstance(item, dict) and item.get("type") in INLINE_TYPES for item in value):
-        cells = [_Cell([], True)]
-        for index, item in enumerate(value):
-            if words := _chart_words(item):
-                cells[-1].words.extend(words)
-            elif index in (0, len(value) - 1) or "text" in (
-                value[index - 1].get("type"),
-                value[index + 1].get("type"),
-            ):
-                cells.append(_Cell([], True))
-            else:
-                cells[-1] = _Cell(cells[-1].words, False)
+        # A raised or lowered digit is not a further digit of the number beside it.
+        marked = re.sub(rf"(?<=\d){_SCRIPT}+(?=\d)", "^", _marked_text(value))
+        cells = [
+            _Cell(_chart_words(piece), _UNCLEAR not in piece.strip())
+            for piece in marked.replace(_SCRIPT, "").split(_APART)
+        ]
     else:
         cells = [cell for item in value for cell in _chart_cells(item)]
     return [cell for cell in cells if cell.words]

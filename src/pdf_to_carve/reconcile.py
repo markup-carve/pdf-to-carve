@@ -5,11 +5,24 @@ from __future__ import annotations
 import copy
 import json
 import re
-from bisect import bisect_left
+from bisect import bisect_left, bisect_right
 from collections import Counter
 from collections.abc import Iterator
 from functools import cached_property
-from typing import Any
+from typing import Any, NamedTuple
+
+from .model import INLINE_TYPES
+
+_TEXT_FIELDS = (
+    "content",
+    "children",
+    "headers",
+    "rows",
+    "items",
+    "title",
+    "caption",
+    "attribution",
+)
 
 
 def _text(value: Any) -> str:
@@ -21,17 +34,7 @@ def _text(value: Any) -> str:
         return ""
     if isinstance(value.get("text"), str):
         return str(value.get("text", ""))
-    fields = (
-        "content",
-        "children",
-        "headers",
-        "rows",
-        "items",
-        "title",
-        "caption",
-        "attribution",
-    )
-    return " ".join(_text(value[field]) for field in fields if field in value)
+    return " ".join(_text(value[field]) for field in _TEXT_FIELDS if field in value)
 
 
 def _compact(value: Any) -> str:
@@ -85,6 +88,37 @@ def _chart_words(value: Any) -> list[str]:
     return _text(value).replace("\N{MINUS SIGN}", "-").split()
 
 
+# Marks in the text of inline nodes. `str.split` and `str.strip` take the first two as spaces.
+_APART = "\x1f"
+_UNCLEAR = "\x1e"
+_SCRIPT = "\x01"
+
+
+def _marked_text(nodes: list[Any]) -> str:
+    """Return the text of inline nodes; nodes without a space between them share a word."""
+    parts = []
+    for index, node in enumerate(nodes):
+        if not isinstance(node, dict):
+            parts.append(_text(node))
+            continue
+        kind = node.get("type")
+        text = node.get("text")
+        if not isinstance(text, str):
+            text = _marked_text(node.get("children", []))
+            if kind == "footnote":
+                text = f" {text} "
+            elif kind in {"superscript", "subscript"}:
+                text = _SCRIPT + text + _SCRIPT
+        elif not text.strip():
+            beside = nodes[max(index - 1, 0) : index] + nodes[index + 1 : index + 2]
+            plain = any(isinstance(item, dict) and item.get("type") == "text" for item in beside)
+            text = (_APART if plain else _UNCLEAR) if text else ""
+        else:  # The page can hold the mark too, as a glyph without a character.
+            text = text.replace(_SCRIPT, "\N{REPLACEMENT CHARACTER}")
+        parts.append(text)
+    return "".join(parts)
+
+
 def _chart_titles(value: Any) -> list[str]:
     """Return the visible `text` options of a chart, such as its title."""
     if isinstance(value, list):
@@ -94,43 +128,98 @@ def _chart_titles(value: Any) -> list[str]:
     # A title of Chart.js is hidden unless `display` says otherwise. Numbers are strings here.
     texts = value.get("text", []) if value.get("display") is True else []
     texts = texts if isinstance(texts, list) else [texts]
-    return [text for text in texts if isinstance(text, str)] + [
+    # The items of a list are the lines of one title.
+    title = " ".join(text for text in texts if isinstance(text, str))
+    return [title] * bool(title) + [
         text for key, item in value.items() if key != "text" for text in _chart_titles(item)
     ]
 
 
-def _chart_orders(labels: list[str], names: list[str], series: list[list[str]]) -> list[list[str]]:
+class _Cell(NamedTuple):
+    """The words of a piece of text; not `clear` if it may be several pieces."""
+
+    words: list[str]
+    clear: bool
+
+
+def _chart_cells(value: Any) -> list[_Cell]:
+    """Return the words of a block, grouped by the pieces of text the page sets apart.
+
+    A table cell and a list item are such pieces. So are the parts of a line that
+    the extraction separates with a text node of only spaces. Between two styled
+    nodes such a text can also be an ordinary space, which leaves the piece unclear.
+    """
+    if isinstance(value, dict) and not isinstance(value.get("text"), str):
+        return [
+            cell for field in _TEXT_FIELDS if field in value for cell in _chart_cells(value[field])
+        ]
+    if not isinstance(value, list):
+        cells = [_Cell(_chart_words(value), True)]
+    elif any(isinstance(item, dict) and item.get("type") in INLINE_TYPES for item in value):
+        # A raised or lowered digit is not a further digit of the number beside it.
+        marked = re.sub(rf"(?<=\d){_SCRIPT}+(?=\d)", "^", _marked_text(value))
+        cells = [
+            _Cell(_chart_words(piece), _UNCLEAR not in piece.strip())
+            for piece in marked.replace(_SCRIPT, "").split(_APART)
+        ]
+    else:
+        cells = [cell for item in value for cell in _chart_cells(item)]
+    return [cell for cell in cells if cell.words]
+
+
+class _Part(NamedTuple):
+    """A label, name or value of a chart; `alone` if it must fill a piece of the page."""
+
+    words: list[str]
+    alone: bool
+
+
+class _Chart(NamedTuple):
+    """What the text of a page must state to become a chart."""
+
+    words: Counter[str]
+    orders: list[list[_Part]]
+    apart: list[list[str]]  # numbered texts outside the orders, such as a title
+    several: bool
+
+
+def _chart_parts(texts: list[str]) -> list[_Part]:
+    """Return the labels or names; one with a bare number needs all of them set apart."""
+    numbered = any(map(_has_bare_number, texts))
+    return [_Part(_chart_words(text), numbered) for text in texts]
+
+
+def _chart_orders(
+    labels: list[_Part], names: list[_Part], series: list[list[_Part]]
+) -> list[list[_Part]]:
     """Return the orders of the data that tell which number belongs where."""
     rows = [part for row in zip(labels, *series, strict=True) for part in row]
     if len(series) == 1:
-        orders = [rows, [*labels, *series[0]], [*series[0], *labels]]
-    elif all(any(char.isalpha() for char in name) for name in names):
-        named = [part for name, data in zip(names, series, strict=True) for part in (name, *data)]
-        orders = [[*names, *rows], [*rows, *names], [*labels, *named], [*named, *labels]]
-    else:
-        orders = []
-    return [_chart_words(order) for order in orders]
+        return [rows, [*labels, *series[0]], [*series[0], *labels]]
+    named = [part for name, data in zip(names, series, strict=True) for part in (name, *data)]
+    orders = [[*names, *rows], [*rows, *names], [*labels, *named], [*named, *labels]]
+    if all(_has_bare_number(" ".join(name.words)) for name in names):
+        # The extraction joins the lines of a stacked legend to one text.
+        legend = _Part([word for name in names for word in name.words], True)
+        orders += [[legend, *rows], [*rows, legend]]
+    return orders
 
 
-def _keeps_numbers(names: list[Any]) -> bool:
-    """Whether no name holds a bare number, which could be a value of the page."""
-    return all(
-        isinstance(name, str)
-        and all(
-            any(map(str.isalpha, word)) or not any(map(str.isnumeric, word))
-            for word in name.split()
-        )
-        for name in names
-    )
+def _has_letter(text: str) -> bool:
+    return any(map(str.isalpha, text))
 
 
-def _chart_evidence(source: str) -> tuple[Counter[str], list[list[str]], bool] | None:
-    """Return the words a Chart.js document shows, the orders its data may stand in
-    and whether it has several datasets.
+def _has_bare_number(text: str) -> bool:
+    """Whether a word of the text could be a value of the page."""
+    return any(any(map(str.isnumeric, word)) and not _has_letter(word) for word in text.split())
 
-    Only flat datasets with labels that contain a letter are supported. Several
-    datasets also need such names, and no bare number in a name or label. In other
-    charts the text of the page does not tell which number belongs where.
+
+def _chart_evidence(source: str) -> _Chart | None:
+    """Return what the page must state for a Chart.js document to replace its text.
+
+    Only flat datasets with labels that contain a letter are supported. The names of
+    several datasets need a letter too. In other charts the text of the page does not
+    tell which number belongs where.
     """
     try:
         chart = json.loads(source, parse_float=str, parse_int=str)
@@ -149,19 +238,62 @@ def _chart_evidence(source: str) -> tuple[Counter[str], list[list[str]], bool] |
     except (ValueError, KeyError, TypeError, AttributeError, RecursionError):
         return None
     several = len(series) > 1
-    if several and not _keeps_numbers([*names, *labels]):
-        return None
     values = [value for data in series for value in data]
     if not all(re.fullmatch(r"-?[0-9]+(\.[0-9]+)?", value) for value in values):
         return None
-    if not labels or not all(any(char.isalpha() for char in label) for label in labels):
+    outside = [
+        text for text in (titles if several else [*names, *titles]) if _has_bare_number(text)
+    ]
+    if not labels or not all(map(_has_letter, [*labels, *(names if several else [])])):
         return None
-    words = _chart_words([*labels, *values, *names, *titles])
-    return Counter(words), _chart_orders(labels, names, series), several
+    data = [[_Part([value], False) for value in values] for values in series]
+    return _Chart(
+        Counter(_chart_words([*labels, *values, *names, *titles])),
+        _chart_orders(_chart_parts(labels), _chart_parts(names), data),
+        [_chart_words(text) for text in outside],
+        several,
+    )
 
 
-def _contains(whole: list[str], part: list[str]) -> bool:
-    return any(whole[i : i + len(part)] == part for i in range(len(whole) - len(part) + 1))
+def _positions(whole: list[str], order: list[_Part]) -> Iterator[int]:
+    """Yield where the words of an order stand in the text."""
+    words = [word for part in order for word in part.words]
+    for start in range(len(whole) - len(words) + 1):
+        if whole[start : start + len(words)] == words:
+            yield start
+
+
+def _states(cells: list[_Cell], order: list[_Part], apart: list[list[str]]) -> bool:
+    """Whether the text states an order, with numbered texts set apart from the values."""
+    cell_at = {}
+    places: dict[tuple[str, ...], list[int]] = {}
+    found: list[str] = []
+    for cell in cells:
+        if cell.clear:
+            cell_at[len(found)] = cell.words
+            places.setdefault(tuple(cell.words), []).append(len(found))
+        found += cell.words
+    alone = []
+    size = 0
+    for part in order:
+        if part.alone and part.words:
+            alone.append((size, part.words))
+        size += len(part.words)
+    needed = [
+        (places.get(words, []), len(words), count)
+        for words, count in Counter(map(tuple, apart)).items()
+    ]
+    if any(len(starts) < count for starts, _, count in needed):
+        return False
+    return any(
+        all(cell_at.get(start + offset) == words for offset, words in alone)
+        and all(
+            bisect_right(starts, start - length) + len(starts) - bisect_left(starts, start + size)
+            >= count
+            for starts, length, count in needed
+        )
+        for start in _positions(found, order)
+    )
 
 
 def _provenance_by_block(document: dict[str, Any]) -> dict[int, dict[str, Any]]:
@@ -238,8 +370,12 @@ class _Baseline:
         ]
 
     @cached_property
+    def chart_cells(self) -> list[list[_Cell]]:
+        return [_chart_cells(block) for block in self.blocks]
+
+    @cached_property
     def chart_words(self) -> list[list[str]]:
-        return [_chart_words(block) for block in self.blocks]
+        return [[word for cell in cells for word in cell.words] for cells in self.chart_cells]
 
     @cached_property
     def chart_blocks(self) -> dict[str, list[int]]:
@@ -296,7 +432,7 @@ class _Baseline:
         evidence = _chart_evidence(_text(candidate))
         if evidence is None:
             return None
-        wanted, orders, several = evidence
+        wanted, orders, apart, several = evidence
         for start in self._chart_starts(wanted, cursor):
             found: list[str] = []
             for end in range(start + 1, min(len(self.blocks), start + self.max_span) + 1):
@@ -308,11 +444,12 @@ class _Baseline:
                 if (
                     several
                     and self.blocks[end - 1]["type"] == "table"
-                    and any(_contains(tokens, order) for order in orders)
+                    and any(any(True for _ in _positions(tokens, order)) for order in orders)
                 ):
                     break
                 if len(found) == wanted.total():
-                    if any(_contains(found, order) for order in orders):
+                    cells = [cell for block in self.chart_cells[start:end] for cell in block]
+                    if any(_states(cells, order, apart) for order in orders):
                         repair = _repair(self.blocks[start:end], candidate, False)
                         if repair is not None:
                             return start, end, repair

@@ -113,6 +113,8 @@ def _marked_text(nodes: list[Any]) -> str:
             beside = nodes[max(index - 1, 0) : index] + nodes[index + 1 : index + 2]
             plain = any(isinstance(item, dict) and item.get("type") == "text" for item in beside)
             text = (_APART if plain else _UNCLEAR) if text else ""
+        else:  # The page can hold the mark too, as a glyph without a character.
+            text = text.replace(_SCRIPT, "\N{REPLACEMENT CHARACTER}")
         parts.append(text)
     return "".join(parts)
 

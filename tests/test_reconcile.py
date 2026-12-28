@@ -598,6 +598,12 @@ def test_chart_cells_split_styled_text_at_spaces_only(
     assert reconcile._chart_cells(nodes) == [(words, True)]
 
 
+def test_an_unmapped_glyph_beside_a_value_keeps_the_text() -> None:
+    blocks = [_line("Sales"), _line("Jan", "\x0110"), _line("Feb", "20")]
+    source = _plain_chart(["Jan", "Feb"], Sales=[10, 20])
+    assert _reconcile_code(blocks, "chart", source) == blocks
+
+
 def test_an_outer_style_does_not_make_an_item_clear() -> None:
     inner = [
         _styled("emphasis", *text("Jan")),

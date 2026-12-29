@@ -495,6 +495,20 @@ def test_a_number_drawn_late_that_touches_a_column_leaves_no_gap(tmp_path: Path,
     assert _chart(Sales=[10, 20]) not in _hybrid_blocks(pdf, _chart(Sales=[10, 20]))
 
 
+@pytest.mark.parametrize("spacing", [2.2, 3.3, 5, 7])
+def test_a_number_a_spaced_word_space_beside_a_value_leaves_no_gap(
+    tmp_path: Path, spacing: float
+) -> None:
+    pdf = tmp_path / "chart.pdf"
+    font = f"11 Tf {spacing} Tc 1 0 0 1"
+    late = round(200 + 11 * (0.278 + 2 * 0.556) + 3 * spacing, 2)
+    rows = _rows(*COLUMNS, font=font)
+    _chart_pdf(pdf, rows)
+    assert _chart(Sales=[10, 20]) in _hybrid_blocks(pdf, _chart(Sales=[10, 20]))
+    _chart_pdf(pdf, [*rows, _bold(late, 500, "14", font), _bold(late, 460, "14", font)])
+    assert _chart(Sales=[10, 20]) not in _hybrid_blocks(pdf, _chart(Sales=[10, 20]))
+
+
 def test_a_small_raised_number_drawn_late_stands_in_the_gap(tmp_path: Path) -> None:
     pdf = tmp_path / "chart.pdf"
     rows: list[list[Placed]] = [[(60, "May 1"), (158.6, "10")], [(60, "May 2"), (158.6, "20")]]

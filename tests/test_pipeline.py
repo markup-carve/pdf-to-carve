@@ -510,6 +510,21 @@ def test_text_between_the_lines_of_a_far_column_leaves_the_gaps(tmp_path: Path) 
     assert _chart(Sales=[10, 20]) in _hybrid_blocks(pdf, _chart(Sales=[10, 20]))
 
 
+@pytest.mark.parametrize(
+    "beside",
+    [
+        ["BT /helv 9 Tf 0 1 -1 0 50 450 Tm (Month of sale) Tj ET"],
+        [_bold(224, 500, "North"), _bold(224, 460, "South")],
+    ],
+)
+def test_text_a_little_outside_the_columns_leaves_the_gaps(
+    tmp_path: Path, beside: list[str]
+) -> None:
+    pdf = tmp_path / "chart.pdf"
+    _chart_pdf(pdf, _rows(*COLUMNS) + beside)
+    assert _chart(Sales=[10, 20]) in _hybrid_blocks(pdf, _chart(Sales=[10, 20]))
+
+
 def test_two_series_in_columns_make_a_chart(tmp_path: Path) -> None:
     pdf = tmp_path / "chart.pdf"
     rows = [[*COLUMNS[0], (225.0, "14")], [*COLUMNS[1], (225.0, "17")]]

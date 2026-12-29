@@ -626,11 +626,12 @@ def _column_gap(
     apart = abs(first[1] + first[3] - second[1] - second[3]) / 2
     if not (second[0] - first[2] >= widest and apart <= height * 0.45):
         return False
+    near = widest / 2  # Outside the gap only text about a word space away can belong to an item.
     known = {id(before), id(after)}
     outer_left = id(row[index - 2]) if index > 1 else None
     outer_right = id(row[index + 1]) if index + 1 < len(row) else None
     for item, place in places.between(min(first[1], second[1]), max(first[3], second[3])):
-        if place[2] <= first[0] - widest or place[0] >= second[2] + widest or id(item) in known:
+        if place[2] <= first[0] - near or place[0] >= second[2] + near or id(item) in known:
             continue
         if not (_beside(place, first) or _beside(place, second)):
             continue

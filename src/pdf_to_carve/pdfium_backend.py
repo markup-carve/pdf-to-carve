@@ -9,6 +9,8 @@ import math
 import os
 import re
 import statistics
+from bisect import bisect_left
+from collections.abc import Iterator
 from pathlib import Path
 from typing import Any
 
@@ -205,6 +207,27 @@ def _indent(fragments: list[dict[str, Any]], text_page: pdfium.PdfTextPage) -> N
         fragment["indent"] = leading if "\t" in leading else " " * columns.get(key, len(leading))
 
 
+def _placement(item: Any, size: float) -> tuple[float, list[float]]:
+    """Return the font size and the bounds of a text object as the page shows them.
+
+    The font size of PDFium leaves the text matrix out, and its bounds leave out where
+    the page puts a form that holds the text. The vertical axis points up.
+    """
+    matrix = item.get_matrix()
+    left, bottom, right, top = item.get_bounds()
+    corners = [(left, bottom), (left, top), (right, bottom), (right, top)]
+    form = item.container
+    while form is not None:
+        outer = form.get_matrix()
+        matrix = matrix.multiply(outer)
+        corners = [outer.on_point(x, y) for x, y in corners]
+        form = form.container
+    a, b, c, d, _, _ = matrix.get()
+    xs, ys = zip(*corners, strict=True)
+    em = abs(size) * max(math.hypot(a, b), math.hypot(c, d))
+    return em, [min(xs), min(ys), max(xs), max(ys)]
+
+
 def _objects(page: pdfium.PdfPage) -> list[dict[str, Any]]:
     """Return text objects in visual column-major order and top-left coordinates."""
     height = page.get_height()
@@ -234,6 +257,7 @@ def _objects(page: pdfium.PdfPage) -> list[dict[str, Any]]:
                 ),
                 "object": _object_key(item.raw),
             }
+            fragment["em"], fragment["place"] = _placement(item, fragment["size"])
             _decorate_fragment(fragment, links, paths)
             fragments.append(fragment)
         _indent(fragments, text_page)
@@ -539,6 +563,114 @@ def _content(
         if trailing:
             append({"type": "text", "text": trailing})
     return result
+
+
+def _place(item: dict[str, Any]) -> list[float]:
+    """Return the bounds of an item as the page shows them; the vertical axis points up."""
+    left, bottom, right, top = zip(*(run["place"] for run in item["runs"]), strict=True)
+    return [min(left), min(bottom), max(right), max(top)]
+
+
+class _Places:
+    """The items of a page with their places, found by height without a scan of the page."""
+
+    def __init__(self, items: list[dict[str, Any]]) -> None:
+        groups: dict[int, list[tuple[dict[str, Any], list[float]]]] = {}
+        for item in items:
+            place = _place(item)
+            if all(map(math.isfinite, place)):
+                # Items of a similar height share a group, so one tall item slows no search.
+                groups.setdefault(math.frexp(place[3] - place[1])[1], []).append((item, place))
+        self._groups = []
+        for group in groups.values():
+            group.sort(key=lambda entry: entry[1][1])
+            tallest = max(place[3] - place[1] for _, place in group)
+            self._groups.append((tallest, [place[1] for _, place in group], group))
+
+    def between(self, low: float, high: float) -> Iterator[tuple[dict[str, Any], list[float]]]:
+        """Yield the items that can reach into the given heights."""
+        for tallest, bottoms, group in self._groups:
+            yield from group[bisect_left(bottoms, low - tallest) : bisect_left(bottoms, high)]
+
+
+def _beside(first: list[float], second: list[float]) -> bool:
+    """Tell whether two places share a line, such as a text and its raised number."""
+    overlap = min(first[3], second[3]) - max(first[1], second[1])
+    return overlap > min(first[3] - first[1], second[3] - second[1]) * 0.25
+
+
+def _column_gap(
+    row: list[dict[str, Any]],
+    index: int,
+    places: _Places,
+    body_size: float,
+) -> bool:
+    """Tell whether a column gap stands between an item of a row and the item before it.
+
+    The page decides, whatever the order of drawing: no other text may stand in the
+    gap, and none may touch the two items unless the row names it there.
+    """
+    before, after = row[index - 1 : index + 1]
+    first, second = _place(before), _place(after)
+    # The width of a character covers spaced letters, the height a font whose
+    # own matrix sets its size.
+    widest = max(
+        max(
+            max(run["em"] for run in item["runs"]) * 1.5,
+            (place[3] - place[1]) * 1.5,
+            (place[2] - place[0]) / max(1, len(item["text"])) * 2,
+        )
+        for item, place in ((before, first), (after, second))
+    )
+    height = max(body_size, first[3] - first[1], second[3] - second[1])
+    apart = abs(first[1] + first[3] - second[1] - second[3]) / 2
+    if not (second[0] - first[2] >= widest and apart <= height * 0.45):
+        return False
+    # Outside the gap only text about a word space away can belong to an item. Spaced
+    # letters widen that space too.
+    spaced = any(
+        place[2] - place[0] > max(run["em"] for run in item["runs"]) * 0.6 * len(item["text"])
+        for item, place in ((before, first), (after, second))
+    )
+    near = widest if spaced else widest / 2
+    known = {id(before), id(after)}
+    outer_left = id(row[index - 2]) if index > 1 else None
+    outer_right = id(row[index + 1]) if index + 1 < len(row) else None
+    for item, place in places.between(min(first[1], second[1]), max(first[3], second[3])):
+        if place[2] <= first[0] - near or place[0] >= second[2] + near or id(item) in known:
+            continue
+        if not (_beside(place, first) or _beside(place, second)):
+            continue
+        left_of_row = id(item) == outer_left and place[2] <= first[0]
+        right_of_row = id(item) == outer_right and place[0] >= second[2]
+        if not (left_of_row or right_of_row):
+            return False
+    return True
+
+
+def _row_content(
+    row: list[dict[str, Any]],
+    places: _Places,
+    body_size: float,
+    *,
+    footnotes: dict[str, str],
+    emitted: set[str],
+) -> list[dict[str, Any]]:
+    """Join the items of a row with spaces.
+
+    An empty text node follows the space of a column gap between two styled nodes.
+    It tells the gap from a word space and adds nothing to the text.
+    """
+    content: list[dict[str, Any]] = []
+    for index, item in enumerate(row):
+        nodes = _content(item, footnotes=footnotes, emitted=emitted)
+        if content:
+            styled = nodes and "text" not in (content[-1]["type"], nodes[0]["type"])
+            content.append({"type": "text", "text": " "})
+            if styled and _column_gap(row, index, places, body_size):
+                content.append({"type": "text", "text": ""})
+        content.extend(nodes)
+    return content
 
 
 def _without_prefix(item: dict[str, Any], length: int) -> dict[str, Any]:
@@ -1070,6 +1202,7 @@ def extract_text_pdf(
         body_size = statistics.median(sizes) if sizes else 11.0
         blocks = []
         all_rows = [_visual_rows(page, body_size) for page in objects]
+        places_by_page = [_Places(page) for page in objects]
         paths_by_page = [_page_paths(document[number]) for number in pages]
         page_heights = [document[number].get_height() for number in pages]
         repeated_furniture = _repeated_furniture(all_rows, page_heights, body_size)
@@ -1221,13 +1354,13 @@ def extract_text_pdf(
                     index += table_height
                     continue
                 if len(row) != 1:
-                    content: list[dict[str, Any]] = []
-                    for item in row:
-                        if content:
-                            content.append({"type": "text", "text": " "})
-                        content.extend(
-                            _content(item, footnotes=footnotes, emitted=emitted_footnotes)
-                        )
+                    content = _row_content(
+                        row,
+                        places_by_page[page_index],
+                        body_size,
+                        footnotes=footnotes,
+                        emitted=emitted_footnotes,
+                    )
                     blocks.append({"type": "paragraph", "content": content})
                     index += 1
                     continue

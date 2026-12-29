@@ -110,6 +110,7 @@ def _marked_text(nodes: list[Any]) -> str:
             elif kind in {"superscript", "subscript"}:
                 text = _SCRIPT + text + _SCRIPT
         elif not text.strip():
+            # An empty text node beside the space marks a column gap between styled nodes.
             beside = nodes[max(index - 1, 0) : index] + nodes[index + 1 : index + 2]
             plain = any(isinstance(item, dict) and item.get("type") == "text" for item in beside)
             text = (_APART if plain else _UNCLEAR) if text else ""
@@ -147,7 +148,8 @@ def _chart_cells(value: Any) -> list[_Cell]:
 
     A table cell and a list item are such pieces. So are the parts of a line that
     the extraction separates with a text node of only spaces. Between two styled
-    nodes such a text can also be an ordinary space, which leaves the piece unclear.
+    nodes such a text can also be an ordinary space, which leaves the piece unclear
+    unless the extraction marked a column gap with an empty text node.
     """
     if isinstance(value, dict) and not isinstance(value.get("text"), str):
         return [

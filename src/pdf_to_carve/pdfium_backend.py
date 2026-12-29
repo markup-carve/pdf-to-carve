@@ -221,11 +221,14 @@ def _objects(page: pdfium.PdfPage) -> list[dict[str, Any]]:
                 continue
             left, bottom, right, top = item.get_bounds()
             font = item.get_font()
+            a, b, c, d, _, _ = item.get_matrix().get()
             base_font = font.get_base_name().lower()
             family = font.get_family_name().lower()
             fragment = {
                 "text": text,
                 "size": float(item.get_font_size()),
+                # The size on the page: the text matrix can scale a font of size 1.
+                "em": item.get_font_size() * max(math.hypot(a, b), math.hypot(c, d)),
                 "bbox": [left, height - top, right, height - bottom],
                 "bold": any(name in base_font for name in ("bold", "heavy", "black")),
                 "italic": any(name in base_font for name in ("italic", "oblique", "slanted")),
@@ -541,14 +544,23 @@ def _content(
     return result
 
 
-def _column_gap(left: dict[str, Any], right: dict[str, Any]) -> bool:
-    """Whether two items of a row stand further apart than words do.
+def _column_gaps(row: list[dict[str, Any]]) -> list[bool]:
+    """Tell for each item of a row whether it stands further from the others than words do.
 
-    The height counts too, because the page can scale a font of size 1.
+    Only a row in reading order tells this: elsewhere the item before is not the
+    nearest one on the page. The first item has no gap.
     """
-    size = max(item["size"] for item in (left, right))
-    height = max(item["bbox"][3] - item["bbox"][1] for item in (left, right))
-    return right["bbox"][0] - left["bbox"][2] >= max(size * 1.5, height)
+    lefts = [item["bbox"][0] for item in row]
+    if lefts != sorted(lefts):
+        return [False] * len(row)
+    gaps = []
+    edge, before = math.inf, 0.0
+    for item in row:
+        em = max(run["em"] for run in item["runs"])
+        gaps.append(item["bbox"][0] - edge >= max(before, em) * 1.5)
+        edge = item["bbox"][2] if edge == math.inf else max(edge, item["bbox"][2])
+        before = em
+    return gaps
 
 
 def _row_content(
@@ -560,12 +572,12 @@ def _row_content(
     It tells the gap from a word space and adds nothing to the text.
     """
     content: list[dict[str, Any]] = []
-    for index, item in enumerate(row):
+    for item, gap in zip(row, _column_gaps(row), strict=True):
         nodes = _content(item, footnotes=footnotes, emitted=emitted)
         if content:
             styled = nodes and "text" not in (content[-1]["type"], nodes[0]["type"])
             content.append({"type": "text", "text": " "})
-            if styled and _column_gap(row[index - 1], item):
+            if styled and gap:
                 content.append({"type": "text", "text": ""})
         content.extend(nodes)
     return content

@@ -408,10 +408,12 @@ def test_bold_numbered_labels_and_values_in_columns_make_a_chart(tmp_path: Path)
     assert text.source.endswith("five\n\nSales\n\n*May 1* *10*\n\n*May 2* *20*\n")
 
 
-@pytest.mark.parametrize("scale", [1, 11])
-def test_bold_labels_a_word_space_from_the_values_stay_text(tmp_path: Path, scale: int) -> None:
+@pytest.mark.parametrize(("scale", "x"), [(1, 93), (11, 93), (11, 102)])
+def test_bold_labels_a_word_space_from_the_values_stay_text(
+    tmp_path: Path, scale: int, x: int
+) -> None:
     pdf = tmp_path / "chart.pdf"
-    chart = _bold_rows(pdf, [(60, "May 1"), (93, "10")], [(60, "May 2"), (93, "20")], scale=scale)
+    chart = _bold_rows(pdf, [(60, "May 1"), (x, "10")], [(60, "May 2"), (x, "20")], scale=scale)
     blocks = _hybrid_blocks(pdf, chart)
     assert [block["type"] for block in blocks] == ["paragraph"] * 8
     assert [node["type"] for node in blocks[-1]["content"]] == ["strong", "text", "strong"]
@@ -422,3 +424,25 @@ def test_a_label_does_not_reach_across_a_column_gap(tmp_path: Path) -> None:
     rows = [[(60, "May"), (200, day), (300, value)] for day, value in (("1", "10"), ("2", "20"))]
     chart = _bold_rows(pdf, *rows)
     assert chart not in _hybrid_blocks(pdf, chart)
+
+
+def test_a_number_drawn_late_beside_a_label_is_no_column_gap(tmp_path: Path) -> None:
+    pdf = tmp_path / "chart.pdf"
+    rows = [
+        [(60, "May 1"), (300, "10"), (94, "14")],
+        [(60, "May 2"), (300, "20"), (94, "17")],
+    ]
+    chart = _bold_rows(pdf, *rows)
+    data = json.loads(chart["text"])
+    data["data"]["datasets"].append({"label": "Cost", "data": [14, 17]})
+    chart["text"] = json.dumps(data)
+    blocks = _hybrid_blocks(pdf, chart)
+    empty = {"type": "text", "text": ""}
+    assert all(empty not in block["content"] for block in blocks)
+
+
+def test_a_scaled_font_keeps_its_column_gap(tmp_path: Path) -> None:
+    pdf = tmp_path / "chart.pdf"
+    rows = [[(60, "May 1"), (200, "10")], [(60, "May 2"), (200, "20")]]
+    chart = _bold_rows(pdf, *rows, scale=11)
+    assert _hybrid_blocks(pdf, chart)[5:] == [chart]

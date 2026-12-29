@@ -365,29 +365,49 @@ def test_official_check_resolves_a_path_command_and_closes_source_before_running
     assert invoked.call_count == 2
 
 
-def _bold_rows(path: Path, *rows: list[tuple[int, str]], scale: int = 1) -> dict[str, Any]:
-    """Write rows of bold texts below plain ones; return a chart block for them."""
-    document = pymupdf.open()
-    page = document.new_page(width=600, height=800)
-    for name in ("hebo", "helv"):
-        page.insert_font(fontname=name)
-    font = f"{11 // scale} Tf {scale} 0 0 {scale}"
-    # The plain lines keep the usual text size of the page at 11.
+Placed = tuple[float, str]
+UPRIGHT = "11 Tf 1 0 0 1"
+
+
+def _bold(x: float, y: float, text: str, font: str = UPRIGHT) -> str:
+    return f"BT /hebo {font} {x} {y} Tm ({text}) Tj ET"
+
+
+def _rows(*rows: list[Placed], font: str = UPRIGHT) -> list[str]:
+    return [_bold(x, 500 - 40 * i, text, font) for i, row in enumerate(rows) for x, text in row]
+
+
+def _chart_pdf(path: Path, commands: list[str], forms: dict[str, str] | None = None) -> None:
+    """Write bold texts below plain ones, which keep the usual text size at 11."""
     plain = ["one", "two", "three", "four", "five", "Sales"]
     commands = [
         f"BT /helv 11 Tf 60 {690 - 30 * index} Td ({text}) Tj ET"
         for index, text in enumerate(plain)
-    ]
-    for index, row in enumerate(rows):
-        for x, text in row:
-            commands.append(f"BT /hebo {font} {x} {500 - 40 * index} Tm ({text}) Tj ET")
+    ] + commands
+    document = pymupdf.open()
+    page = document.new_page(width=600, height=800)
+    fonts = {name: page.insert_font(fontname=name) for name in ("hebo", "helv")}
+    names = " ".join(f"/{name} {xref} 0 R" for name, xref in fonts.items())
+    objects = []
+    for name, content in (forms or {}).items():
+        xref = document.get_new_xref()
+        form = f"/Type/XObject/Subtype/Form/BBox[-999 -999 999 999]/Resources<</Font<<{names}>>>>"
+        document.update_object(xref, f"<<{form}>>")
+        document.update_stream(xref, content.encode())
+        objects.append(f"/{name} {xref} 0 R")
+    resources = f"<</Font<<{names}>>/XObject<<{' '.join(objects)}>>>>"
+    document.xref_set_key(page.xref, "Resources", resources)
     xref = document.get_new_xref()
     document.update_object(xref, "<<>>")
     document.update_stream(xref, "\n".join(commands).encode())
     page.set_contents(xref)
     document.save(path)
     document.close()
-    data = {"labels": ["May 1", "May 2"], "datasets": [{"label": "Sales", "data": [10, 20]}]}
+
+
+def _chart(**series: list[int]) -> dict[str, Any]:
+    datasets = [{"label": name, "data": values} for name, values in series.items()]
+    data = {"labels": ["May 1", "May 2"], "datasets": datasets}
     source = json.dumps({"type": "bar", "data": data})
     return {"type": "code_block", "language": "chart", "text": source}
 
@@ -400,49 +420,69 @@ def _hybrid_blocks(pdf: Path, block: dict[str, Any]) -> list[dict[str, Any]]:
     return document_to_json(result.document)["blocks"]
 
 
-def test_bold_numbered_labels_and_values_in_columns_make_a_chart(tmp_path: Path) -> None:
+COLUMNS: list[list[Placed]] = [[(60, "May 1"), (200, "10")], [(60, "May 2"), (200, "20")]]
+
+
+@pytest.mark.parametrize("font", [UPRIGHT, "1 Tf 11 0 0 11", "-11 Tf -1 0 0 -1"])
+def test_bold_numbered_labels_and_values_in_columns_make_a_chart(tmp_path: Path, font: str) -> None:
     pdf = tmp_path / "chart.pdf"
-    chart = _bold_rows(pdf, [(60, "May 1"), (200, "10")], [(60, "May 2"), (200, "20")])
-    assert _hybrid_blocks(pdf, chart)[5:] == [chart]
+    _chart_pdf(pdf, _rows(*COLUMNS, font=font))
+    assert _hybrid_blocks(pdf, _chart(Sales=[10, 20]))[5:] == [_chart(Sales=[10, 20])]
     text = convert(pdf, ConversionOptions(mode="text"))
     assert text.source.endswith("five\n\nSales\n\n*May 1* *10*\n\n*May 2* *20*\n")
 
 
-@pytest.mark.parametrize(("scale", "x"), [(1, 93), (11, 93), (11, 102)])
+@pytest.mark.parametrize(
+    ("font", "x"),
+    [
+        (UPRIGHT, 93),
+        ("1 Tf 11 0 0 11", 93),
+        ("1 Tf 11 0 0 11", 102),
+        ("-11 Tf -1 0 0 -1", 93),
+        ("11 Tf 7 Tc 1 0 0 1", 135),
+    ],
+)
 def test_bold_labels_a_word_space_from_the_values_stay_text(
-    tmp_path: Path, scale: int, x: int
+    tmp_path: Path, font: str, x: int
 ) -> None:
     pdf = tmp_path / "chart.pdf"
-    chart = _bold_rows(pdf, [(60, "May 1"), (x, "10")], [(60, "May 2"), (x, "20")], scale=scale)
-    blocks = _hybrid_blocks(pdf, chart)
+    rows: list[list[Placed]] = [[(60, "May 1"), (x, "10")], [(60, "May 2"), (x, "20")]]
+    _chart_pdf(pdf, _rows(*rows, font=font))
+    blocks = _hybrid_blocks(pdf, _chart(Sales=[10, 20]))
     assert [block["type"] for block in blocks] == ["paragraph"] * 8
-    assert [node["type"] for node in blocks[-1]["content"]] == ["strong", "text", "strong"]
+    assert {"type": "text", "text": ""} not in blocks[-1]["content"]
 
 
 def test_a_label_does_not_reach_across_a_column_gap(tmp_path: Path) -> None:
     pdf = tmp_path / "chart.pdf"
-    rows = [[(60, "May"), (200, day), (300, value)] for day, value in (("1", "10"), ("2", "20"))]
-    chart = _bold_rows(pdf, *rows)
+    rows: list[list[Placed]] = [
+        [(60, "May"), (200, day), (300, value)] for day, value in (("1", "10"), ("2", "20"))
+    ]
+    _chart_pdf(pdf, _rows(*rows))
+    assert _chart(Sales=[10, 20]) not in _hybrid_blocks(pdf, _chart(Sales=[10, 20]))
+
+
+@pytest.mark.parametrize("late", [False, True])
+def test_a_number_drawn_late_beside_a_label_leaves_no_column_gap(
+    tmp_path: Path, late: bool
+) -> None:
+    pdf = tmp_path / "chart.pdf"
+    near = [_bold(94, 500, "14"), _bold(94, 460, "17")]
+    first, second = _rows(*COLUMNS)[:2], _rows(*COLUMNS)[2:]
+    commands = [*first, *second, *near] if late else [*first, near[0], *second, near[1]]
+    _chart_pdf(pdf, commands)
+    chart = _chart(Sales=[10, 20]) if late else _chart(Sales=[10, 20], Cost=[14, 17])
     assert chart not in _hybrid_blocks(pdf, chart)
 
 
-def test_a_number_drawn_late_beside_a_label_is_no_column_gap(tmp_path: Path) -> None:
+@pytest.mark.parametrize(("shift", "accepted"), [(-107, False), (50, True)])
+def test_a_form_counts_where_the_page_puts_it(tmp_path: Path, shift: int, accepted: bool) -> None:
     pdf = tmp_path / "chart.pdf"
-    rows = [
-        [(60, "May 1"), (300, "10"), (94, "14")],
-        [(60, "May 2"), (300, "20"), (94, "17")],
-    ]
-    chart = _bold_rows(pdf, *rows)
-    data = json.loads(chart["text"])
-    data["data"]["datasets"].append({"label": "Cost", "data": [14, 17]})
-    chart["text"] = json.dumps(data)
-    blocks = _hybrid_blocks(pdf, chart)
-    empty = {"type": "text", "text": ""}
-    assert all(empty not in block["content"] for block in blocks)
-
-
-def test_a_scaled_font_keeps_its_column_gap(tmp_path: Path) -> None:
-    pdf = tmp_path / "chart.pdf"
-    rows = [[(60, "May 1"), (200, "10")], [(60, "May 2"), (200, "20")]]
-    chart = _bold_rows(pdf, *rows, scale=11)
-    assert _hybrid_blocks(pdf, chart)[5:] == [chart]
+    forms, commands = {}, []
+    for index, (label, value) in enumerate(COLUMNS):
+        y = 500 - 40 * index
+        forms[f"V{index}"] = _bold(value[0], y, value[1])
+        commands += [_bold(label[0], y, label[1]), f"q 1 0 0 1 {shift} 0 cm /V{index} Do Q"]
+    _chart_pdf(pdf, commands, forms)
+    chart = _chart(Sales=[10, 20])
+    assert (chart in _hybrid_blocks(pdf, chart)) is accepted

@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import ctypes
 import hashlib
+import itertools
 import json
 import math
 import os
@@ -205,6 +206,27 @@ def _indent(fragments: list[dict[str, Any]], text_page: pdfium.PdfTextPage) -> N
         fragment["indent"] = leading if "\t" in leading else " " * columns.get(key, len(leading))
 
 
+def _placement(item: Any, size: float) -> tuple[float, list[float]]:
+    """Return the font size and the bounds of a text object as the page shows them.
+
+    The font size of PDFium leaves the text matrix out, and its bounds leave out where
+    the page puts a form that holds the text. The vertical axis points up.
+    """
+    matrix = item.get_matrix()
+    left, bottom, right, top = item.get_bounds()
+    corners = [(left, bottom), (left, top), (right, bottom), (right, top)]
+    form = item.container
+    while form is not None:
+        outer = form.get_matrix()
+        matrix = matrix.multiply(outer)
+        corners = [outer.on_point(x, y) for x, y in corners]
+        form = form.container
+    a, b, c, d, _, _ = matrix.get()
+    xs, ys = zip(*corners, strict=True)
+    em = abs(size) * max(math.hypot(a, b), math.hypot(c, d))
+    return em, [min(xs), min(ys), max(xs), max(ys)]
+
+
 def _objects(page: pdfium.PdfPage) -> list[dict[str, Any]]:
     """Return text objects in visual column-major order and top-left coordinates."""
     height = page.get_height()
@@ -221,14 +243,11 @@ def _objects(page: pdfium.PdfPage) -> list[dict[str, Any]]:
                 continue
             left, bottom, right, top = item.get_bounds()
             font = item.get_font()
-            a, b, c, d, _, _ = item.get_matrix().get()
             base_font = font.get_base_name().lower()
             family = font.get_family_name().lower()
             fragment = {
                 "text": text,
                 "size": float(item.get_font_size()),
-                # The size on the page: the text matrix can scale a font of size 1.
-                "em": item.get_font_size() * max(math.hypot(a, b), math.hypot(c, d)),
                 "bbox": [left, height - top, right, height - bottom],
                 "bold": any(name in base_font for name in ("bold", "heavy", "black")),
                 "italic": any(name in base_font for name in ("italic", "oblique", "slanted")),
@@ -237,6 +256,7 @@ def _objects(page: pdfium.PdfPage) -> list[dict[str, Any]]:
                 ),
                 "object": _object_key(item.raw),
             }
+            fragment["em"], fragment["place"] = _placement(item, fragment["size"])
             _decorate_fragment(fragment, links, paths)
             fragments.append(fragment)
         _indent(fragments, text_page)
@@ -544,27 +564,51 @@ def _content(
     return result
 
 
-def _column_gaps(row: list[dict[str, Any]]) -> list[bool]:
-    """Tell for each item of a row whether it stands further from the others than words do.
+def _column_gaps(items: list[dict[str, Any]], body_size: float) -> dict[int, int]:
+    """Map each item that follows a column gap to the item before the gap, both by `id`.
 
-    Only a row in reading order tells this: elsewhere the item before is not the
-    nearest one on the page. The first item has no gap.
+    The page decides what stands between two items, whatever the order of drawing.
     """
-    lefts = [item["bbox"][0] for item in row]
-    if lefts != sorted(lefts):
-        return [False] * len(row)
-    gaps = []
-    edge, before = math.inf, 0.0
-    for item in row:
-        em = max(run["em"] for run in item["runs"])
-        gaps.append(item["bbox"][0] - edge >= max(before, em) * 1.5)
-        edge = item["bbox"][2] if edge == math.inf else max(edge, item["bbox"][2])
-        before = em
-    return gaps
+    lines: list[list[tuple[dict[str, Any], list[float]]]] = []
+    placed = []
+    for item in items:
+        places = [run["place"] for run in item["runs"]]
+        lows, highs = [list(map(edge, zip(*places, strict=True))) for edge in (min, max)]
+        placed.append((item, [*lows[:2], *highs[2:]]))
+    previous = -math.inf
+    for item, place in sorted(placed, key=lambda entry: entry[1][1] + entry[1][3]):
+        center = (place[1] + place[3]) / 2
+        if center - previous > max(body_size, place[3] - place[1]) * 0.45:
+            lines.append([])
+        lines[-1].append((item, place))
+        previous = center
+    result = {}
+    for line in lines:
+        line.sort(key=lambda entry: entry[1][0])
+        edge = line[0][1][2]
+        for (before, first), (after, second) in itertools.pairwise(line):
+            edge = max(edge, first[2])
+            # The width of a character covers spaced letters, the height a font whose
+            # own matrix sets its size.
+            widest = max(
+                max(
+                    max(run["em"] for run in item["runs"]) * 1.5,
+                    (place[3] - place[1]) * 1.5,
+                    (place[2] - place[0]) / max(1, len(item["text"])) * 2,
+                )
+                for item, place in ((before, first), (after, second))
+            )
+            if second[0] - edge >= widest:
+                result[id(after)] = id(before)
+    return result
 
 
 def _row_content(
-    row: list[dict[str, Any]], *, footnotes: dict[str, str], emitted: set[str]
+    row: list[dict[str, Any]],
+    gaps: dict[int, int],
+    *,
+    footnotes: dict[str, str],
+    emitted: set[str],
 ) -> list[dict[str, Any]]:
     """Join the items of a row with spaces.
 
@@ -572,12 +616,12 @@ def _row_content(
     It tells the gap from a word space and adds nothing to the text.
     """
     content: list[dict[str, Any]] = []
-    for item, gap in zip(row, _column_gaps(row), strict=True):
+    for index, item in enumerate(row):
         nodes = _content(item, footnotes=footnotes, emitted=emitted)
         if content:
             styled = nodes and "text" not in (content[-1]["type"], nodes[0]["type"])
             content.append({"type": "text", "text": " "})
-            if styled and gap:
+            if styled and gaps.get(id(item)) == id(row[index - 1]):
                 content.append({"type": "text", "text": ""})
         content.extend(nodes)
     return content
@@ -1112,6 +1156,7 @@ def extract_text_pdf(
         body_size = statistics.median(sizes) if sizes else 11.0
         blocks = []
         all_rows = [_visual_rows(page, body_size) for page in objects]
+        column_gaps = [_column_gaps(page, body_size) for page in objects]
         paths_by_page = [_page_paths(document[number]) for number in pages]
         page_heights = [document[number].get_height() for number in pages]
         repeated_furniture = _repeated_furniture(all_rows, page_heights, body_size)
@@ -1263,7 +1308,9 @@ def extract_text_pdf(
                     index += table_height
                     continue
                 if len(row) != 1:
-                    content = _row_content(row, footnotes=footnotes, emitted=emitted_footnotes)
+                    content = _row_content(
+                        row, column_gaps[page_index], footnotes=footnotes, emitted=emitted_footnotes
+                    )
                     blocks.append({"type": "paragraph", "content": content})
                     index += 1
                     continue

@@ -7,6 +7,7 @@ import pymupdf
 import pytest
 from jsonschema import validate
 
+from pdf_to_carve import pdfium_backend
 from pdf_to_carve.model import DocumentError, document_to_json
 from pdf_to_carve.pipeline import (
     ConversionOptions,
@@ -547,16 +548,14 @@ def test_two_series_in_columns_make_a_chart(tmp_path: Path) -> None:
     assert chart in _hybrid_blocks(pdf, chart)
 
 
-def test_text_of_endless_size_does_not_stop_the_conversion(tmp_path: Path) -> None:
-    pdf = tmp_path / "huge.pdf"
-    document = pymupdf.open()
-    page = document.new_page(width=600, height=800)
-    page.insert_font(fontname="hebo")
-    xref = document.get_new_xref()
-    document.update_object(xref, "<<>>")
-    size = 34 * 10**37
-    document.update_stream(xref, f"BT /hebo 11 Tf {size} 0 0 {size} 0 0 Tm (Big) Tj ET".encode())
-    page.set_contents(xref)
-    document.save(pdf)
-    document.close()
-    assert convert(pdf, ConversionOptions(mode="text")).source.strip() == "*Big*"
+@pytest.mark.parametrize("edge", [float("inf"), float("nan")])
+def test_text_of_endless_size_leaves_no_column_gap(edge: float) -> None:
+    def item(place: list[float]) -> dict[str, Any]:
+        return {"text": "May 1", "runs": [{"em": 11.0, "place": place}]}
+
+    label, value = item([60, 500, 90, 508]), item([200, 500, 212, 508])
+    endless = item([-edge, -edge, edge, edge])
+    places = pdfium_backend._Places([endless, label, value])
+    assert pdfium_backend._column_gap([label, value], 1, places, 11.0)
+    assert not pdfium_backend._column_gap([label, endless], 1, places, 11.0)
+    assert not pdfium_backend._column_gap([endless, value], 1, places, 11.0)

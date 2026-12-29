@@ -486,3 +486,48 @@ def test_a_form_counts_where_the_page_puts_it(tmp_path: Path, shift: int, accept
     _chart_pdf(pdf, commands, forms)
     chart = _chart(Sales=[10, 20])
     assert (chart in _hybrid_blocks(pdf, chart)) is accepted
+
+
+@pytest.mark.parametrize("x", [47, 131, 212.23])
+def test_a_number_drawn_late_that_touches_a_column_leaves_no_gap(tmp_path: Path, x: float) -> None:
+    pdf = tmp_path / "chart.pdf"
+    _chart_pdf(pdf, [*_rows(*COLUMNS), _bold(x, 500, "0"), _bold(x, 460, "0")])
+    assert _chart(Sales=[10, 20]) not in _hybrid_blocks(pdf, _chart(Sales=[10, 20]))
+
+
+def test_a_small_raised_number_drawn_late_stands_in_the_gap(tmp_path: Path) -> None:
+    pdf = tmp_path / "chart.pdf"
+    rows: list[list[Placed]] = [[(60, "May 1"), (158.6, "10")], [(60, "May 2"), (158.6, "20")]]
+    raised = [_bold(132.2, y + 8.8, "14", "12.1 Tf 1 0 0 1") for y in (500, 460)]
+    _chart_pdf(pdf, _rows(*rows, font="22 Tf 1 0 0 1") + raised)
+    assert _chart(Sales=[10, 20]) not in _hybrid_blocks(pdf, _chart(Sales=[10, 20]))
+
+
+def test_text_between_the_lines_of_a_far_column_leaves_the_gaps(tmp_path: Path) -> None:
+    pdf = tmp_path / "chart.pdf"
+    rows = [_bold(x, 500 - 10 * i, text) for i, row in enumerate(COLUMNS) for x, text in row]
+    _chart_pdf(pdf, [*rows, _bold(460, 494.5, "Note")])
+    assert _chart(Sales=[10, 20]) in _hybrid_blocks(pdf, _chart(Sales=[10, 20]))
+
+
+def test_two_series_in_columns_make_a_chart(tmp_path: Path) -> None:
+    pdf = tmp_path / "chart.pdf"
+    rows = [[*COLUMNS[0], (225.0, "14")], [*COLUMNS[1], (225.0, "17")]]
+    _chart_pdf(pdf, [_bold(100, 540, "Cost"), *_rows(*rows)])
+    chart = _chart(Sales=[10, 20], Cost=[14, 17])
+    assert chart in _hybrid_blocks(pdf, chart)
+
+
+def test_text_of_endless_size_does_not_stop_the_conversion(tmp_path: Path) -> None:
+    pdf = tmp_path / "huge.pdf"
+    document = pymupdf.open()
+    page = document.new_page(width=600, height=800)
+    page.insert_font(fontname="hebo")
+    xref = document.get_new_xref()
+    document.update_object(xref, "<<>>")
+    size = 34 * 10**37
+    document.update_stream(xref, f"BT /hebo 11 Tf {size} 0 0 {size} 0 0 Tm (Big) Tj ET".encode())
+    page.set_contents(xref)
+    document.save(pdf)
+    document.close()
+    assert convert(pdf, ConversionOptions(mode="text")).source.strip() == "*Big*"

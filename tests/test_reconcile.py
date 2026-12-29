@@ -524,6 +524,8 @@ def test_a_space_between_styled_runs_does_not_set_a_label_apart() -> None:
         (["10"], True),
         (["Feb", "20", "30"], False),
     ]
+    gap = [nodes[0], *text(" "), nodes[1], *text(" "), *text(""), nodes[3]]
+    assert reconcile._chart_cells(gap) == [(["Jan", "10"], False), (["30"], True)]
     assert reconcile._chart_cells([*text(" "), nodes[2], *text(" ")]) == [(["Feb", "20"], True)]
 
 

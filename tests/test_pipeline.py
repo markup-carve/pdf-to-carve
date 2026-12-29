@@ -7,7 +7,7 @@ import pymupdf
 import pytest
 from jsonschema import validate
 
-from pdf_to_carve.model import DocumentError
+from pdf_to_carve.model import DocumentError, document_to_json
 from pdf_to_carve.pipeline import (
     ConversionOptions,
     _baseline_prompt,
@@ -363,3 +363,62 @@ def test_official_check_resolves_a_path_command_and_closes_source_before_running
         assert _official_check("Text\n", "carve") == ()
     which.assert_called_once_with("carve")
     assert invoked.call_count == 2
+
+
+def _bold_rows(path: Path, *rows: list[tuple[int, str]], scale: int = 1) -> dict[str, Any]:
+    """Write rows of bold texts below plain ones; return a chart block for them."""
+    document = pymupdf.open()
+    page = document.new_page(width=600, height=800)
+    for name in ("hebo", "helv"):
+        page.insert_font(fontname=name)
+    font = f"{11 // scale} Tf {scale} 0 0 {scale}"
+    # The plain lines keep the usual text size of the page at 11.
+    plain = ["one", "two", "three", "four", "five", "Sales"]
+    commands = [
+        f"BT /helv 11 Tf 60 {690 - 30 * index} Td ({text}) Tj ET"
+        for index, text in enumerate(plain)
+    ]
+    for index, row in enumerate(rows):
+        for x, text in row:
+            commands.append(f"BT /hebo {font} {x} {500 - 40 * index} Tm ({text}) Tj ET")
+    xref = document.get_new_xref()
+    document.update_object(xref, "<<>>")
+    document.update_stream(xref, "\n".join(commands).encode())
+    page.set_contents(xref)
+    document.save(path)
+    document.close()
+    data = {"labels": ["May 1", "May 2"], "datasets": [{"label": "Sales", "data": [10, 20]}]}
+    source = json.dumps({"type": "bar", "data": data})
+    return {"type": "code_block", "language": "chart", "text": source}
+
+
+def _hybrid_blocks(pdf: Path, block: dict[str, Any]) -> list[dict[str, Any]]:
+    provenance = [{"block": 0, "page": 1, "bbox": [0, 0, 600, 800], "confidence": 0.9}]
+    answer = {"version": 1, "blocks": [block], "provenance": provenance}
+    with patch("pdf_to_carve.pipeline.transcribe_images", return_value=answer):
+        result = convert(pdf, ConversionOptions(mode="hybrid", api_key="x"))
+    return document_to_json(result.document)["blocks"]
+
+
+def test_bold_numbered_labels_and_values_in_columns_make_a_chart(tmp_path: Path) -> None:
+    pdf = tmp_path / "chart.pdf"
+    chart = _bold_rows(pdf, [(60, "May 1"), (200, "10")], [(60, "May 2"), (200, "20")])
+    assert _hybrid_blocks(pdf, chart)[5:] == [chart]
+    text = convert(pdf, ConversionOptions(mode="text"))
+    assert text.source.endswith("five\n\nSales\n\n*May 1* *10*\n\n*May 2* *20*\n")
+
+
+@pytest.mark.parametrize("scale", [1, 11])
+def test_bold_labels_a_word_space_from_the_values_stay_text(tmp_path: Path, scale: int) -> None:
+    pdf = tmp_path / "chart.pdf"
+    chart = _bold_rows(pdf, [(60, "May 1"), (93, "10")], [(60, "May 2"), (93, "20")], scale=scale)
+    blocks = _hybrid_blocks(pdf, chart)
+    assert [block["type"] for block in blocks] == ["paragraph"] * 8
+    assert [node["type"] for node in blocks[-1]["content"]] == ["strong", "text", "strong"]
+
+
+def test_a_label_does_not_reach_across_a_column_gap(tmp_path: Path) -> None:
+    pdf = tmp_path / "chart.pdf"
+    rows = [[(60, "May"), (200, day), (300, value)] for day, value in (("1", "10"), ("2", "20"))]
+    chart = _bold_rows(pdf, *rows)
+    assert chart not in _hybrid_blocks(pdf, chart)

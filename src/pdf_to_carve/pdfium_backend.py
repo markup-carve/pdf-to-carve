@@ -541,6 +541,36 @@ def _content(
     return result
 
 
+def _column_gap(left: dict[str, Any], right: dict[str, Any]) -> bool:
+    """Whether two items of a row stand further apart than words do.
+
+    The height counts too, because the page can scale a font of size 1.
+    """
+    size = max(item["size"] for item in (left, right))
+    height = max(item["bbox"][3] - item["bbox"][1] for item in (left, right))
+    return right["bbox"][0] - left["bbox"][2] >= max(size * 1.5, height)
+
+
+def _row_content(
+    row: list[dict[str, Any]], *, footnotes: dict[str, str], emitted: set[str]
+) -> list[dict[str, Any]]:
+    """Join the items of a row with spaces.
+
+    An empty text node follows the space of a column gap between two styled nodes.
+    It tells the gap from a word space and adds nothing to the text.
+    """
+    content: list[dict[str, Any]] = []
+    for index, item in enumerate(row):
+        nodes = _content(item, footnotes=footnotes, emitted=emitted)
+        if content:
+            styled = nodes and "text" not in (content[-1]["type"], nodes[0]["type"])
+            content.append({"type": "text", "text": " "})
+            if styled and _column_gap(row[index - 1], item):
+                content.append({"type": "text", "text": ""})
+        content.extend(nodes)
+    return content
+
+
 def _without_prefix(item: dict[str, Any], length: int) -> dict[str, Any]:
     """Drop leading characters from an item while keeping its remaining styled runs."""
     runs = []
@@ -1221,13 +1251,7 @@ def extract_text_pdf(
                     index += table_height
                     continue
                 if len(row) != 1:
-                    content: list[dict[str, Any]] = []
-                    for item in row:
-                        if content:
-                            content.append({"type": "text", "text": " "})
-                        content.extend(
-                            _content(item, footnotes=footnotes, emitted=emitted_footnotes)
-                        )
+                    content = _row_content(row, footnotes=footnotes, emitted=emitted_footnotes)
                     blocks.append({"type": "paragraph", "content": content})
                     index += 1
                     continue

@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+### Improvements
+
+- Hybrid mode recognizes a chart whose numbered labels and values are both bold, or styled in another way, when they stand in separate columns (#91).
+
 ## 0.2.4 - 2026-12-19
 
 ### Fixes

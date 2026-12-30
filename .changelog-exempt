@@ -7,3 +7,4 @@
 62: Branch references after next2 merged into main.
 65: Temporary development binding pin.
 67: changelog upkeep only.
+86: CI runs once per branch; no change to the package.

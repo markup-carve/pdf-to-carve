@@ -2,9 +2,30 @@
 
 ## Unreleased
 
+## 0.2.5 - 2026-12-30
+
+### Fixes
+
+- A word hyphenated at a line end, a glyph for which the PDF names no character, or an empty cell in a bordered table with merged cells no longer stops the conversion. An unnamed glyph becomes `U+FFFD` with a warning (#95).
+- Text over an image, such as a page background, no longer disappears with `--assets-dir`, and a frame around the page does not turn the page into a picture (#95).
+- Text, lines and images that a PDF draws through a form or at another scale are read at the size and place the page shows (#94, #95).
+- Text extraction keeps amounts such as `1.5 mg` at the start of a line, footnotes in lists, repeated chapter titles, tables with different captions, and links inside the document (#82).
+- Image references are relative to the output file, so `--assets-dir` works outside its folder (#82).
+- Code keeps the indentation that a PDF holds as spaces (#85).
+- Text that looks like markup stays text: `[Status]: pending`, `--version`, `...`, `![](x)` and brackets in link labels and footnotes (#84).
+- A code span keeps a space at its edge, a code block keeps blank lines at its end, and a table cell keeps bold text beside a word (#84).
+- A cell that merges both rows and columns keeps the column merge. The lost row merge is a warning and the report entry `table-row-merge-lost` (#84).
+- Hybrid mode accepts a visual repair only if it states what the text of the page states, so `Balance 10` cannot become `Balance 10 + 900` (#84).
+- An invalid provider answer is an error and is not cached. Extraction JSON with `"version": true`, a row span past the last row, an alignment that is not a string, or a number beyond the float range is refused (#83).
+- Cached answers are separate for each `--base-url`, and the correction workspace says when the browser could not store an edit (#84).
+- A chart label with a number, such as `Feb 20` or `May 1`, cannot hide a value of the page (#90, #93, #95).
+- A chart title counts only if the chart shows it (#88).
+
 ### Improvements
 
-- Hybrid mode recognizes a chart whose numbered labels and values are both bold, or styled in another way, when they stand in separate columns (#91).
+- Hybrid mode imports charts with several data sets when the page tells which number belongs to which label and data set (#88).
+- Labels, data set names and titles of a chart may contain a number that the page sets apart from the values (#90). That includes a bold label beside a bold value (#92).
+- The Python option `ConversionOptions.output_dir` sets the folder that image references are relative to (#82).
 
 ## 0.2.4 - 2026-12-19
 

@@ -110,10 +110,18 @@ def _marked_text(nodes: list[Any]) -> str:
             elif kind in {"superscript", "subscript"}:
                 text = _SCRIPT + text + _SCRIPT
         elif not text.strip():
-            # An empty text node beside the space marks a column gap between styled nodes.
+            # An empty text node beside the space marks a column gap. Without the space it
+            # marks a gap that holds other text.
             beside = nodes[max(index - 1, 0) : index] + nodes[index + 1 : index + 2]
-            plain = any(isinstance(item, dict) and item.get("type") == "text" for item in beside)
-            text = (_APART if plain else _UNCLEAR) if text else ""
+            texts = [
+                str(item.get("text", ""))
+                for item in beside
+                if isinstance(item, dict) and item.get("type") == "text"
+            ]
+            if text:
+                text = _APART if texts else _UNCLEAR
+            else:
+                text = "" if any(map(str.isspace, texts)) else _UNCLEAR
         else:  # The page can hold the mark too, as a glyph without a character.
             text = text.replace(_SCRIPT, "\N{REPLACEMENT CHARACTER}")
         parts.append(text)

@@ -171,7 +171,7 @@ def _readable(value: Any) -> Any:
 def _extracted(raw: dict[str, Any]) -> dict[str, Any]:
     """Return the text of a PDF as a valid document, with a note on glyphs it does not name."""
     readable = _readable(raw)
-    if readable != raw:
+    if "\N{REPLACEMENT CHARACTER}" in json.dumps(readable, ensure_ascii=False):
         note = "the PDF names no character for some glyphs; the text holds U+FFFD instead"
         readable["diagnostics"] = [*readable.get("diagnostics", []), note]
     return readable

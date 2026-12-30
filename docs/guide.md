@@ -209,6 +209,8 @@ escaping. The contract can evolve by adding a new version.
   same text object as the code line), reconstruct arbitrary diagram semantics, or
   guess ambiguous unbordered table spans. Bordered spans are recovered only when
   enclosing cell geometry proves their row and column extent.
+- Some PDFs name no character for a glyph. Text mode writes U+FFFD in its place and
+  reports a warning.
 - Vision accuracy and cost depend on the selected provider and model.
 - Hybrid mode uses deterministic text extraction as its trusted baseline. Model
   wording changes are discarded; code may change whitespace only. Structural

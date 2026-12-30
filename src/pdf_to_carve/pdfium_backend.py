@@ -351,8 +351,10 @@ def _font_size(item: Any) -> tuple[float, float]:
         form = form.container
     a, b, c, d, _, _ = matrix.get()
     size = abs(item.get_font_size())
-    height = size * math.hypot(c, d)
-    return height, max(height, size * math.hypot(a, b))
+    width, side = math.hypot(a, b), math.hypot(c, d)
+    # A slant makes the side longer, but not the text higher.
+    height = abs(a * d - b * c) / width if width else side
+    return size * height, size * max(width, side)
 
 
 def _fragments(page: pdfium.PdfPage, *, gaps: bool = False) -> list[dict[str, Any]]:
@@ -368,6 +370,8 @@ def _fragments(page: pdfium.PdfPage, *, gaps: bool = False) -> list[dict[str, An
             filter=(pdfium.raw.FPDF_PAGEOBJ_TEXT,), max_depth=8, textpage=text_page
         ):
             text = item.extract().replace("\r", " ").replace("\n", " ")
+            # Python takes these control characters for spaces and would drop them.
+            text = re.sub(r"[\x0b\x0c\x1c-\x1f]", "\N{REPLACEMENT CHARACTER}", text)
             if not text.strip():
                 continue
             (points, em), place = _font_size(item), _page_bounds(item)
@@ -446,7 +450,8 @@ def _objects(
         previous = rows[-1]
         old = previous["bbox"]
         new = item["bbox"]
-        em = max(previous["points"], item["points"])
+        em = max(previous["size"], item["size"])
+        points = max(previous["points"], item["points"])
         same_line = abs((old[1] + old[3]) / 2 - (new[1] + new[3]) / 2) <= em * 0.45
         forward = new[0] >= old[0] and new[0] - old[2] < em * 1.5
         if not same_line or not forward:
@@ -459,7 +464,7 @@ def _objects(
         if (
             not previous["text"].endswith((" ", "\t"))
             and not item["text"].startswith((" ", "\t"))
-            and gap > em * 0.25
+            and gap > points * 0.25
         ):
             separator = " "
         if (
@@ -475,8 +480,8 @@ def _objects(
         run = dict(item)
         run["text"] = separator + run["text"]
         previous["runs"].append(run)
-        previous["size"] = max(previous["size"], item["size"])
-        previous["points"] = em
+        previous["size"] = em
+        previous["points"] = points
         previous["bbox"] = [
             min(old[0], new[0]),
             min(old[1], new[1]),
@@ -927,7 +932,7 @@ def _enclosing_cell(item: dict[str, Any], paths: list[list[float]]) -> list[floa
 
 
 def _fills_grid(rows: list[list[Any]], width: int) -> bool:
-    """Whether the cells cover every column; a cell without text leaves a hole."""
+    """Whether the cells cover every column of every row exactly once."""
     spans = {"colspan": 1, "rowspan": 1}
     grid = [
         [{**spans, **cell} if isinstance(cell, dict) else spans for cell in row] for row in rows
@@ -972,6 +977,7 @@ def _bordered_spanning_table(
         for row, _ in candidate_rows
     ]
     body_rows = []
+    merged = [0] * len(centers)  # how many more rows the cells above reach into
     found_span = False
     for row_index, (row, regions) in enumerate(candidate_rows[1:], 1):
         cells = []
@@ -998,6 +1004,11 @@ def _bordered_spanning_table(
                 if colspan > 1:
                     cell["colspan"] = colspan
             cells.append((columns[0], cell))
+            for column in columns:
+                merged[column] = rowspan
+        # A cell without text left no trace so far.
+        cells += [(n, []) for n in range(len(centers)) if n not in covered and not merged[n]]
+        merged = [max(0, rows_left - 1) for rows_left in merged]
         body_rows.append([cell for _, cell in sorted(cells, key=lambda pair: pair[0])])
     if not found_span or not _fills_grid(body_rows, len(header)):
         return None
@@ -1063,7 +1074,7 @@ def _vector_figure_regions(
     """Preserve obvious multi-part vector artwork as cropped local PNG figures."""
     if output_dir is None:
         return []
-    page_width, _ = page.get_size()
+    page_width, page_height = page.get_size()
     paths = _page_paths(page)
     candidates = []
     for bounds in paths:
@@ -1073,6 +1084,8 @@ def _vector_figure_regions(
         labels = [item for item in items if _inside(item["bbox"], bounds)]
         if (
             width >= page_width * 0.35
+            # A frame around the whole page is no figure; its text is the document.
+            and not (width >= page_width * 0.95 and height >= page_height * 0.95)
             and height >= body_size * 4
             and len(enclosed) >= 5
             and len(labels) >= 2
@@ -1112,6 +1125,7 @@ def _vector_figure_regions(
         result.append(
             {
                 "bbox": bounds,
+                "labels": True,
                 "block": {
                     "type": "figure",
                     "src": _asset_source(target, asset_base),
@@ -1510,7 +1524,9 @@ def extract_text_pdf(
                     (
                         region
                         for region in figure_regions[page_index]
-                        if any(_inside(item["bbox"], region["bbox"]) for item in row)
+                        # Only the text of a vector figure stays, as its description.
+                        if region.get("labels")
+                        and any(_inside(item["bbox"], region["bbox"]) for item in row)
                     ),
                     None,
                 )

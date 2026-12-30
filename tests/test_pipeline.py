@@ -684,17 +684,18 @@ def test_a_glyph_without_a_character_does_not_stop_the_conversion(
     assert "U+FFFD" in str(result.document.diagnostics)
 
 
-@pytest.mark.parametrize("empty", [False, True])
-def test_a_spanning_table_with_an_empty_cell_does_not_stop_the_conversion(
-    tmp_path: Path, empty: bool
-) -> None:
+@pytest.mark.parametrize("empty", [0, 1])
+def test_a_spanning_table_keeps_a_cell_without_text(tmp_path: Path, empty: int) -> None:
     pdf = tmp_path / "table.pdf"
+    texts = [["", "10"], ["North", ""]][empty]
     cells = [
         (60, 500, 100, "Region"),
         (160, 500, 100, "Sales"),
         (60, 470, 200, "All regions"),
-        (60, 440, 100, "North"),
-        (160, 440, 100, "" if empty else "10"),
+        (60, 440, 100, texts[0]),
+        (160, 440, 100, texts[1]),
+        (60, 410, 100, "South"),
+        (160, 410, 100, "5"),
     ]
     commands = [f"{x} {y} {width} 30 re S" for x, y, width, _ in cells]
     commands += [
@@ -702,9 +703,14 @@ def test_a_spanning_table_with_an_empty_cell_does_not_stop_the_conversion(
     ]
     _chart_pdf(pdf, commands)
     result = convert(pdf, ConversionOptions(mode="text"))
-    table = [block for block in result.document.blocks if block.type == "table"]
-    assert bool(table) is not empty
-    assert "All regions" in result.source and "North" in result.source
+    (table,) = [
+        block for block in document_to_json(result.document)["blocks"] if block["type"] == "table"
+    ]
+    row = [
+        cell.get("content", cell) if isinstance(cell, dict) else cell for cell in table["rows"][1]
+    ]
+    assert row == [[{"type": "text", "text": text}] if text else [] for text in texts]
+    assert len(table["rows"]) == 3
 
 
 @pytest.mark.parametrize(
@@ -767,3 +773,59 @@ def test_a_figure_that_a_form_puts_outside_the_page_is_no_image(tmp_path: Path) 
         assets = tmp_path / f"assets{shift}"
         convert(pdf, ConversionOptions(mode="text", assets_dir=assets))
         assert len(list(assets.iterdir())) == images
+
+
+@pytest.mark.parametrize("code", ["034", "037"])
+def test_a_glyph_without_a_character_at_the_edge_is_reported(tmp_path: Path, code: str) -> None:
+    pdf = tmp_path / "glyphs.pdf"
+    _chart_pdf(pdf, [_line(500, rf"(Total \{code}) Tj")])
+    result = convert(pdf, ConversionOptions(mode="text"))
+    assert result.source.endswith("Total \N{REPLACEMENT CHARACTER}\n")
+    assert "U+FFFD" in str(result.document.diagnostics)
+
+
+def test_a_slant_does_not_make_a_heading_larger(tmp_path: Path) -> None:
+    pdf = tmp_path / "slant.pdf"
+    fonts = ["18 Tf 1 0 0 1", "18 Tf 1 0 .25 1", "18 Tf 1 0 0 1"]
+    _chart_pdf(pdf, [_bold(60, 500 - 40 * n, "Part", font) for n, font in enumerate(fonts)])
+    source = convert(pdf, ConversionOptions(mode="text")).source
+    assert source.endswith("\n\n= Part\n\n= Part\n\n= Part\n")
+
+
+def test_a_list_of_a_browser_with_wide_markers_is_no_table(tmp_path: Path) -> None:
+    pdf = tmp_path / "list.pdf"
+    texts = " ".join(
+        f"1 0 0 1 60 {600 - 16 * n} Tm ({n}.) Tj 1 0 0 1 90 {600 - 16 * n} Tm (Item) Tj"
+        for n in (1, 2, 3)
+    )
+    plain = " ".join(f"1 0 0 1 60 {500 - 30 * n} Tm (Text) Tj" for n in range(8))
+    _chart_pdf(pdf, [f"q .75 0 0 .75 0 0 cm BT /helv 16 Tf {texts} {plain} ET Q"])
+    source = convert(pdf, ConversionOptions(mode="text")).source
+    assert "\n\n1. Item\n2. Item\n3. Item\n\n" in source
+
+
+@pytest.mark.parametrize("form", [False, True])
+def test_text_over_a_background_image_stays(tmp_path: Path, form: bool) -> None:
+    document = pymupdf.open()
+    page = document.new_page(width=600, height=800)
+    pixels = pymupdf.Pixmap(pymupdf.csRGB, pymupdf.IRect(0, 0, 4, 4))
+    if form:
+        source = pymupdf.open()
+        source.new_page(width=600, height=800).insert_image(page.rect, pixmap=pixels)
+        page.show_pdf_page(page.rect, source)
+    else:
+        page.insert_image(page.rect, pixmap=pixels)
+    page.insert_text((60, 300), "Important text")
+    pdf = tmp_path / "background.pdf"
+    document.save(pdf)
+    options = ConversionOptions(mode="text", assets_dir=tmp_path / "assets")
+    source = convert(pdf, options).source
+    assert "Important text" in source and "-raster-" in source
+
+
+def test_a_frame_around_the_page_is_no_figure(tmp_path: Path) -> None:
+    pdf = tmp_path / "frame.pdf"
+    boxes = ["0 0 600 800 re S", *(f"{60 + 50 * n} 100 40 40 re S" for n in range(5))]
+    _chart_pdf(pdf, boxes)
+    source = convert(pdf, ConversionOptions(mode="text", assets_dir=tmp_path / "assets")).source
+    assert source.endswith("one\n\ntwo\n\nthree\n\nfour\n\nfive\n\nSales\n")

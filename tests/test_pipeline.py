@@ -559,3 +559,87 @@ def test_text_of_endless_size_leaves_no_column_gap(edge: float) -> None:
     assert pdfium_backend._column_gap([label, value], 1, places, 11.0)
     assert not pdfium_backend._column_gap([label, endless], 1, places, 11.0)
     assert not pdfium_backend._column_gap([endless, value], 1, places, 11.0)
+
+
+def _line(y: int, texts: str, font: str = "/helv 11 Tf") -> str:
+    return f"BT {font} 60 {y} Td {texts} ET"
+
+
+@pytest.mark.parametrize("font", ["/helv 11 Tf", "/hebo 11 Tf", "/helv 11 Tf 2 Tc"])
+@pytest.mark.parametrize("texts", ["[(May) -10000 ({})] TJ", "(May                       {}) Tj"])
+def test_a_label_does_not_reach_across_a_gap_in_one_text(
+    tmp_path: Path, font: str, texts: str
+) -> None:
+    pdf = tmp_path / "chart.pdf"
+    labels = [_line(y, texts.format(day), font) for y, day in ((500, 1), (460, 2))]
+    values = [_bold(300, 500, "10"), _bold(300, 460, "20")]
+    _chart_pdf(pdf, [labels[0], values[0], labels[1], values[1]])
+    chart = _chart(Sales=[10, 20])
+    assert chart not in _hybrid_blocks(pdf, chart)
+    label = "*May {}*" if "hebo" in font else "May {}"
+    text = convert(pdf, ConversionOptions(mode="text")).source
+    assert text.endswith(f"\n\nSales\n\n{label.format(1)} *10*\n\n{label.format(2)} *20*\n")
+
+
+@pytest.mark.parametrize("texts", ["(May {}) Tj", "[(May) -900 ({})] TJ"])
+@pytest.mark.parametrize("spacing", [0, 2, 7])
+def test_a_label_keeps_its_word_space_in_one_text(tmp_path: Path, texts: str, spacing: int) -> None:
+    pdf = tmp_path / "chart.pdf"
+    font = f"/helv 11 Tf {spacing} Tc"
+    labels = [_line(y, texts.format(day), font) for y, day in ((500, 1), (460, 2))]
+    values = [_bold(300, 500, "10"), _bold(300, 460, "20")]
+    _chart_pdf(pdf, [labels[0], values[0], labels[1], values[1]])
+    chart = _chart(Sales=[10, 20])
+    assert _hybrid_blocks(pdf, chart)[5:] == [chart]
+
+
+def test_a_gap_in_one_text_sets_a_label_apart_from_its_value(tmp_path: Path) -> None:
+    pdf = tmp_path / "chart.pdf"
+    rows = [_line(500, "[(May 1) -9000 (10)] TJ"), _line(460, "[(May 2) -9000 (20)] TJ")]
+    _chart_pdf(pdf, rows)
+    chart = _chart(Sales=[10, 20])
+    assert _hybrid_blocks(pdf, chart)[5:] == [chart]
+
+
+def test_a_gap_after_a_list_marker_leaves_the_item(tmp_path: Path) -> None:
+    pdf = tmp_path / "list.pdf"
+    rows = [_line(500 - 20 * n, f"[({n}.) -3000 (Item) -3000 ({n}0)] TJ") for n in (1, 2)]
+    _chart_pdf(pdf, rows)
+    text = convert(pdf, ConversionOptions(mode="text")).source
+    assert text.endswith("\n\n1. Item 10\n2. Item 20\n")
+
+
+SCALED = "22 Tf .5 0 0 .5"
+
+
+@pytest.mark.parametrize("drawing", ["form", "nested", "scaled form", "scaled text"])
+def test_the_page_decides_which_texts_belong_together(tmp_path: Path, drawing: str) -> None:
+    pdf = tmp_path / "chart.pdf"
+    forms, commands = {}, []
+    for index, (label, value) in enumerate(COLUMNS):
+        y = 500 - 40 * index
+        if drawing == "scaled text":
+            commands += [_bold(60, y, label[1], SCALED), _bold(110, y, value[1], SCALED)]
+            continue
+        place = "1 0 0 1 107 0 cm"
+        forms[f"V{index}"] = _bold(93, y, value[1])
+        if drawing == "nested":
+            place = "1 0 0 1 50 0 cm"
+            forms[f"V{index}"] = f"q 1 0 0 1 57 0 cm {_bold(93, y, value[1])} Q"
+        elif drawing == "scaled form":
+            place = f".5 0 0 .5 200 {y} cm"
+            forms[f"V{index}"] = _bold(0, 0, value[1], "22 Tf 1 0 0 1")
+        commands += [_bold(60, y, label[1]), f"q {place} /V{index} Do Q"]
+    _chart_pdf(pdf, commands, forms)
+    chart = _chart(Sales=[10, 20])
+    assert _hybrid_blocks(pdf, chart)[5:] == [chart]
+    text = convert(pdf, ConversionOptions(mode="text")).source
+    assert text.endswith("\n\nSales\n\n*May 1* *10*\n\n*May 2* *20*\n")
+
+
+def test_a_line_in_a_form_underlines_the_text_above_it(tmp_path: Path) -> None:
+    pdf = tmp_path / "form.pdf"
+    line = f"{_line(100, '(Read this now) Tj')} 60 98 70 .6 re f"
+    _chart_pdf(pdf, ["q 1 0 0 1 100 300 cm /F Do Q"], {"F": line})
+    text = convert(pdf, ConversionOptions(mode="text")).source
+    assert text.endswith("\n\n{_Read this now_}\n")

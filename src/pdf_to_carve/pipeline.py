@@ -437,6 +437,7 @@ def convert(path: Path, options: ConversionOptions | None = None) -> ConversionR
                         options.end_page,
                         options.assets_dir,
                         options.output_dir,
+                        gaps=True,
                     )
                     if options.pdf_backend == "pdfium"
                     else extract_text(path, options.start_page, options.end_page)

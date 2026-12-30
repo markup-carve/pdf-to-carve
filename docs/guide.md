@@ -215,7 +215,8 @@ escaping. The contract can evolve by adding a new version.
   diagrams require high-confidence positional provenance. Chart labels with a
   number also have to stand apart from the values, such as in another column. An
   empty text node in the extraction JSON marks a column gap between two styled
-  texts; it adds nothing to the Carve output. Deterministic
+  texts or, in hybrid mode, inside one text of the PDF; it adds nothing to the
+  Carve output. Deterministic
   table alignment and extracted asset references take precedence. Accepted
   repairs retain remapped provenance, and rejected repairs appear in diagnostics.
 - `--assets-dir` extracts and deduplicates embedded raster images. The PDFium

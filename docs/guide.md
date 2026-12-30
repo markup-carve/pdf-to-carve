@@ -209,13 +209,16 @@ escaping. The contract can evolve by adding a new version.
   same text object as the code line), reconstruct arbitrary diagram semantics, or
   guess ambiguous unbordered table spans. Bordered spans are recovered only when
   enclosing cell geometry proves their row and column extent.
+- Some PDFs name no character for a glyph. Text mode writes U+FFFD in its place and
+  reports a warning.
 - Vision accuracy and cost depend on the selected provider and model.
 - Hybrid mode uses deterministic text extraction as its trusted baseline. Model
   wording changes are discarded; code may change whitespace only. Structural
   diagrams require high-confidence positional provenance. Chart labels with a
   number also have to stand apart from the values, such as in another column. An
   empty text node in the extraction JSON marks a column gap between two styled
-  texts; it adds nothing to the Carve output. Deterministic
+  texts or, in hybrid mode, inside one text of the PDF; it adds nothing to the
+  Carve output. Deterministic
   table alignment and extracted asset references take precedence. Accepted
   repairs retain remapped provenance, and rejected repairs appear in diagnostics.
 - `--assets-dir` extracts and deduplicates embedded raster images. The PDFium

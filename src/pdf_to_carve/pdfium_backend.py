@@ -16,6 +16,8 @@ from typing import Any
 
 import pypdfium2 as pdfium
 
+from .model import DocumentError, _validate_table_grid
+
 
 def _page_links(page: pdfium.PdfPage) -> list[dict[str, Any]]:
     """Return external URI annotations in top-left page coordinates."""
@@ -69,13 +71,34 @@ def _page_links(page: pdfium.PdfPage) -> list[dict[str, Any]]:
     return result
 
 
+def _page_bounds(item: Any) -> list[float]:
+    """Return the bounds of an object as the page shows them; the vertical axis points up.
+
+    The bounds of PDFium leave out where the page puts a form that holds the object.
+    """
+    left, bottom, right, top = item.get_bounds()
+    corners = [(left, bottom), (left, top), (right, bottom), (right, top)]
+    form = item.container
+    while form is not None:
+        outer = form.get_matrix()
+        corners = [outer.on_point(x, y) for x, y in corners]
+        form = form.container
+    xs, ys = zip(*corners, strict=True)
+    return [min(xs), min(ys), max(xs), max(ys)]
+
+
+def _from_top(bounds: list[float], page_height: float) -> list[float]:
+    """Turn bounds with an upward axis into top-left page coordinates."""
+    left, bottom, right, top = bounds
+    return [left, page_height - top, right, page_height - bottom]
+
+
 def _page_paths(page: pdfium.PdfPage) -> list[list[float]]:
     """Return path bounds in top-left page coordinates for decoration matching."""
     height = page.get_height()
     return [
-        [left, height - top, right, height - bottom]
+        _from_top(_page_bounds(item), height)
         for item in page.get_objects(filter=(pdfium.raw.FPDF_PAGEOBJ_PATH,), max_depth=8)
-        for left, bottom, right, top in [item.get_bounds()]
     ]
 
 
@@ -190,6 +213,115 @@ def _indentations(text_page: pdfium.PdfTextPage) -> dict[int | None, int]:
     return columns
 
 
+def _restore_hyphens(fragments: list[dict[str, Any]], text_page: pdfium.PdfTextPage) -> None:
+    """Put back the hyphen of a word that a line break splits; PDFium reports a control code."""
+    split = [fragment for fragment in fragments if fragment["text"].rstrip().endswith("\x02")]
+    if not split:
+        return
+    hyphens = {
+        _object_key(pdfium.raw.FPDFText_GetTextObject(text_page.raw, index))
+        for index in range(text_page.count_chars())
+        if pdfium.raw.FPDFText_IsHyphen(text_page.raw, index) == 1
+    }
+    for fragment in split:
+        if fragment["object"] in hyphens:
+            fragment["text"] = fragment["text"].rstrip()[:-1] + "-"
+
+
+def _glyph_width(text_page: pdfium.PdfTextPage, index: int, box: Any, *, upright: bool) -> float:
+    pdfium.raw.FPDFText_GetLooseCharBox(text_page.raw, index, box)
+    return abs(box.right - box.left if upright else box.top - box.bottom)
+
+
+class _Spacing:
+    """The distances between the words of one text object."""
+
+    def __init__(self) -> None:
+        self.words = 0
+        self.advances: list[float] = []
+        self.gaps: list[tuple[int, float]] = []  # the number of a word and the gap before it
+
+    def wide(self, em: float) -> list[int]:
+        """Return the words that follow a column gap, counted from the end of the text."""
+        # The usual advance covers spaced letters.
+        least = max(em * 1.5, statistics.median_low(self.advances or [0.0]) * 2)
+        return [self.words - word + 1 for word, gap in self.gaps if gap >= least]
+
+
+def _spacings(text_page: pdfium.PdfTextPage, wanted: set[int | None]) -> dict[int | None, _Spacing]:
+    """Measure the distances between the visible glyphs of the wanted text objects."""
+    result: dict[int | None, _Spacing] = {}
+    x, y = ctypes.c_double(), ctypes.c_double()
+    box = pdfium.raw.FS_RECTF()
+    previous: tuple[int | None, int, tuple[float, float]] = (None, 0, (0.0, 0.0))
+    spaced = False
+    for index in range(text_page.count_chars()):
+        key = _object_key(pdfium.raw.FPDFText_GetTextObject(text_page.raw, index))
+        if key is not None and key not in wanted:
+            continue
+        # A space that PDFium adds can belong to no object.
+        space = chr(pdfium.raw.FPDFText_GetUnicode(text_page.raw, index)).isspace()
+        pdfium.raw.FPDFText_GetCharOrigin(text_page.raw, index, x, y)
+        origin = (x.value, y.value)
+        if space:
+            drawn = pdfium.raw.FPDFText_IsGenerated(text_page.raw, index) == 0
+            if drawn and not spaced and key is not None and previous[0] == key:
+                result[key].advances.append(math.dist(previous[2], origin))
+            spaced = True
+            continue
+        if key is None:
+            continue
+        spacing = result.setdefault(key, _Spacing())
+        if previous[0] != key:
+            spacing.words += 1
+        elif spaced:
+            spacing.words += 1
+            before = previous[2]
+            upright = abs(origin[0] - before[0]) >= abs(origin[1] - before[1])
+            width = _glyph_width(text_page, previous[1], box, upright=upright)
+            spacing.gaps.append((spacing.words, math.dist(before, origin) - width))
+        else:
+            spacing.advances.append(math.dist(previous[2], origin))
+        previous = (key, index, origin)
+        spaced = False
+    return result
+
+
+def _mark_gaps(fragments: list[dict[str, Any]], text_page: pdfium.PdfTextPage) -> None:
+    """Note the column gaps inside a text object, which can hold several columns.
+
+    Only a chart asks for them, and only beside a number, so other texts are not read.
+    """
+    numbered = {
+        fragment["object"]: fragment
+        for fragment in fragments
+        if len(words := fragment["text"].split()) > 1
+        and any(any(map(str.isnumeric, word)) and not any(map(str.isalpha, word)) for word in words)
+    }
+    if not numbered:
+        return
+    places = _Places([{"runs": [fragment]} for fragment in fragments])
+    for key, spacing in _spacings(text_page, set(numbered)).items():
+        fragment = numbered[key]
+        gaps = spacing.wide(fragment["em"])
+        if gaps and spacing.words == len(fragment["text"].split()):
+            clear = _stands_alone(fragment, places)
+            fragment["gaps"] = [(gap, clear) for gap in gaps]
+
+
+def _stands_alone(fragment: dict[str, Any], places: _Places) -> bool:
+    """Whether no other text is drawn over the text object or a word space beside it."""
+    left, bottom, right, top = fragment["place"]
+    near = fragment["em"] * 0.75
+    return not any(
+        item["runs"][0] is not fragment
+        and place[2] > left - near
+        and place[0] < right + near
+        and _beside(place, fragment["place"])
+        for item, place in places.between(bottom, top)
+    )
+
+
 def _indent(fragments: list[dict[str, Any]], text_page: pdfium.PdfTextPage) -> None:
     """Restore the run of leading spaces that PDFium reports as one."""
     keys = [fragment.pop("object") for fragment in fragments]
@@ -207,117 +339,161 @@ def _indent(fragments: list[dict[str, Any]], text_page: pdfium.PdfTextPage) -> N
         fragment["indent"] = leading if "\t" in leading else " " * columns.get(key, len(leading))
 
 
-def _placement(item: Any, size: float) -> tuple[float, list[float]]:
-    """Return the font size and the bounds of a text object as the page shows them.
+def _font_size(item: Any) -> tuple[float, float]:
+    """Return the height and the larger side of the font of a text object on the page.
 
-    The font size of PDFium leaves the text matrix out, and its bounds leave out where
-    the page puts a form that holds the text. The vertical axis points up.
+    The font size of PDFium leaves out the text matrix and the forms around the text.
     """
     matrix = item.get_matrix()
-    left, bottom, right, top = item.get_bounds()
-    corners = [(left, bottom), (left, top), (right, bottom), (right, top)]
     form = item.container
     while form is not None:
-        outer = form.get_matrix()
-        matrix = matrix.multiply(outer)
-        corners = [outer.on_point(x, y) for x, y in corners]
+        matrix = matrix.multiply(form.get_matrix())
         form = form.container
     a, b, c, d, _, _ = matrix.get()
-    xs, ys = zip(*corners, strict=True)
-    em = abs(size) * max(math.hypot(a, b), math.hypot(c, d))
-    return em, [min(xs), min(ys), max(xs), max(ys)]
+    size = abs(item.get_font_size())
+    width, side = math.hypot(a, b), math.hypot(c, d)
+    # A slant makes the side longer, but not the text higher.
+    height = abs(a * d - b * c) / width if width else side
+    return size * height, size * max(width, side)
 
 
-def _objects(page: pdfium.PdfPage) -> list[dict[str, Any]]:
-    """Return text objects in visual column-major order and top-left coordinates."""
+def _fragments(page: pdfium.PdfPage, *, gaps: bool = False) -> list[dict[str, Any]]:
+    """Return the text objects of a page in drawing order.
+
+    With `gaps`, they also note the column gaps inside one text object.
+    """
     height = page.get_height()
     text_page = page.get_textpage()
     try:
-        links = _page_links(page)
-        paths = _page_paths(page)
         fragments = []
         for item in page.get_objects(
             filter=(pdfium.raw.FPDF_PAGEOBJ_TEXT,), max_depth=8, textpage=text_page
         ):
             text = item.extract().replace("\r", " ").replace("\n", " ")
+            # Python takes these control characters for spaces and would drop them.
+            text = re.sub(r"[\x0b\x0c\x1c-\x1f]", "\N{REPLACEMENT CHARACTER}", text)
             if not text.strip():
                 continue
-            left, bottom, right, top = item.get_bounds()
+            (points, em), place = _font_size(item), _page_bounds(item)
+            shown = place if all(map(math.isfinite, place)) else list(item.get_bounds())
             font = item.get_font()
             base_font = font.get_base_name().lower()
             family = font.get_family_name().lower()
-            fragment = {
-                "text": text,
-                "size": float(item.get_font_size()),
-                "bbox": [left, height - top, right, height - bottom],
-                "bold": any(name in base_font for name in ("bold", "heavy", "black")),
-                "italic": any(name in base_font for name in ("italic", "oblique", "slanted")),
-                "monospace": any(
-                    name in base_font or name in family for name in ("mono", "courier")
-                ),
-                "object": _object_key(item.raw),
-            }
-            fragment["em"], fragment["place"] = _placement(item, fragment["size"])
-            _decorate_fragment(fragment, links, paths)
-            fragments.append(fragment)
+            fragments.append(
+                {
+                    "text": text,
+                    "size": float(item.get_font_size()),
+                    "points": points,
+                    "em": em,
+                    "bbox": _from_top(shown, height),
+                    "place": place,
+                    "bold": any(name in base_font for name in ("bold", "heavy", "black")),
+                    "italic": any(name in base_font for name in ("italic", "oblique", "slanted")),
+                    "monospace": any(
+                        name in base_font or name in family for name in ("mono", "courier")
+                    ),
+                    "object": _object_key(item.raw),
+                }
+            )
+        _restore_hyphens(fragments, text_page)
+        if gaps:
+            _mark_gaps(fragments, text_page)
         _indent(fragments, text_page)
-        rows: list[dict[str, Any]] = []
-        for item in fragments:
-            if not rows:
-                item["runs"] = [dict(item)]
-                rows.append(item)
-                continue
-            previous = rows[-1]
-            old = previous["bbox"]
-            new = item["bbox"]
-            same_line = (
-                abs((old[1] + old[3]) / 2 - (new[1] + new[3]) / 2)
-                <= max(previous["size"], item["size"]) * 0.45
-            )
-            forward = (
-                new[0] >= old[0] and new[0] - old[2] < max(previous["size"], item["size"]) * 1.5
-            )
-            if not same_line or not forward:
-                item["text"] = item["text"].strip()
-                item["runs"] = [dict(item)]
-                rows.append(item)
-                continue
-            gap = max(0.0, new[0] - old[2])
-            separator = ""
-            if (
-                not previous["text"].endswith((" ", "\t"))
-                and not item["text"].startswith((" ", "\t"))
-                and gap > max(previous["size"], item["size"]) * 0.25
-            ):
-                separator = " "
-            if (
-                not separator
-                and previous["text"].endswith((".", "?", "!", ":", ";"))
-                and item["text"][:1].isupper()
-            ):
-                separator = " "
-            if item["text"][:1] in ",.;:!?)]}" and previous["text"].endswith((" ", "\t")):
-                previous["text"] = previous["text"].rstrip()
-                previous["runs"][-1]["text"] = previous["runs"][-1]["text"].rstrip()
-            previous["text"] = previous["text"] + separator + item["text"]
-            run = dict(item)
-            run["text"] = separator + run["text"]
-            previous["runs"].append(run)
-            previous["size"] = max(previous["size"], item["size"])
-            previous["bbox"] = [
-                min(old[0], new[0]),
-                min(old[1], new[1]),
-                max(old[2], new[2]),
-                max(old[3], new[3]),
-            ]
-        for row in rows:
-            row["text"] = row["text"].strip()
-            if row["runs"]:
-                row["runs"][0]["text"] = row["runs"][0]["text"].lstrip()
-                row["runs"][-1]["text"] = row["runs"][-1]["text"].rstrip()
-        return _column_major_order(rows, page.get_width())
+        return fragments
     finally:
         text_page.close()
+
+
+def _use_one_size_unit(fragments: list[dict[str, Any]]) -> None:
+    """Make the font sizes of a document comparable.
+
+    `points` is the size on the page. `size` keeps the scale of a browser, which prints at
+    0.75: it sets lines further apart than a text processor, and the rules for lists and
+    paragraphs fit its unscaled sizes.
+    """
+    known = [item for item in fragments if math.isfinite(item["points"]) and item["points"] > 0]
+    scales = [abs(item["size"]) / item["points"] for item in known]
+    unit = min(max(1.0, statistics.median_low(scales or [1.0])), 4 / 3)
+    for item in fragments:
+        item["size"] = abs(item["size"])
+        if not (math.isfinite(item["points"]) and item["points"] > 0):
+            item["points"] = item["size"]
+        # The matrices are single precision; equal sizes have to stay equal.
+        elif not math.isclose(item["points"] * unit, item["size"], rel_tol=1e-3):
+            item["size"] = item["points"] * unit
+
+
+def _document_objects(
+    document: pdfium.PdfDocument, pages: list[int], *, gaps: bool = False
+) -> list[list[dict[str, Any]]]:
+    fragments = [_fragments(document[number], gaps=gaps) for number in pages]
+    _use_one_size_unit([item for page in fragments for item in page])
+    return [_objects(document[number], page) for number, page in zip(pages, fragments, strict=True)]
+
+
+def _objects(
+    page: pdfium.PdfPage, fragments: list[dict[str, Any]] | None = None
+) -> list[dict[str, Any]]:
+    """Return text objects in visual column-major order and top-left coordinates."""
+    if fragments is None:
+        fragments = _fragments(page)
+    links = _page_links(page)
+    paths = _page_paths(page)
+    for fragment in fragments:
+        _decorate_fragment(fragment, links, paths)
+    rows: list[dict[str, Any]] = []
+    for item in fragments:
+        if not rows:
+            item["runs"] = [dict(item)]
+            rows.append(item)
+            continue
+        previous = rows[-1]
+        old = previous["bbox"]
+        new = item["bbox"]
+        em = max(previous["size"], item["size"])
+        points = max(previous["points"], item["points"])
+        same_line = abs((old[1] + old[3]) / 2 - (new[1] + new[3]) / 2) <= em * 0.45
+        forward = new[0] >= old[0] and new[0] - old[2] < em * 1.5
+        if not same_line or not forward:
+            item["text"] = item["text"].strip()
+            item["runs"] = [dict(item)]
+            rows.append(item)
+            continue
+        gap = max(0.0, new[0] - old[2])
+        separator = ""
+        if (
+            not previous["text"].endswith((" ", "\t"))
+            and not item["text"].startswith((" ", "\t"))
+            and gap > points * 0.25
+        ):
+            separator = " "
+        if (
+            not separator
+            and previous["text"].endswith((".", "?", "!", ":", ";"))
+            and item["text"][:1].isupper()
+        ):
+            separator = " "
+        if item["text"][:1] in ",.;:!?)]}" and previous["text"].endswith((" ", "\t")):
+            previous["text"] = previous["text"].rstrip()
+            previous["runs"][-1]["text"] = previous["runs"][-1]["text"].rstrip()
+        previous["text"] = previous["text"] + separator + item["text"]
+        run = dict(item)
+        run["text"] = separator + run["text"]
+        previous["runs"].append(run)
+        previous["size"] = em
+        previous["points"] = points
+        previous["bbox"] = [
+            min(old[0], new[0]),
+            min(old[1], new[1]),
+            max(old[2], new[2]),
+            max(old[3], new[3]),
+        ]
+    for row in rows:
+        row["text"] = row["text"].strip()
+        if row["runs"]:
+            row["runs"][0]["text"] = row["runs"][0]["text"].lstrip()
+            row["runs"][-1]["text"] = row["runs"][-1]["text"].rstrip()
+    return _column_major_order(rows, page.get_width())
 
 
 def _column_major_order(items: list[dict[str, Any]], page_width: float) -> list[dict[str, Any]]:
@@ -493,6 +669,23 @@ def _footnote_references(items: list[dict[str, Any]]) -> set[str]:
     return labels
 
 
+def _text_nodes(text: str, gaps: list[tuple[int, bool]]) -> list[dict[str, Any]]:
+    """Return the text as nodes, with an empty one after the space of each column gap.
+
+    The space is a node of its own only if no other text stands in the gap.
+    """
+    starts = [match.start() for match in re.finditer(r"\S+", text)]
+    nodes = []
+    done = 0
+    # The text can have lost its first words, such as the marker of a list item.
+    for start, clear in sorted((starts[-gap], clear) for gap, clear in gaps if gap < len(starts)):
+        before = text[done:start]
+        words = before.rstrip()
+        nodes += [words, before[len(words) :], ""] if clear else [before, ""]
+        done = start
+    return [{"type": "text", "text": part} for part in [*nodes, text[done:]]]
+
+
 def _content(
     item: dict[str, Any],
     *,
@@ -536,30 +729,29 @@ def _content(
             append({"type": "text", "text": leading})
         if not text:
             continue
-        node: dict[str, Any] = {"type": "text", "text": text}
+        nodes = _text_nodes(text, run.get("gaps", []))
         if baseline_center is not None and run["size"] <= item["size"] * 0.8:
             center = (run["bbox"][1] + run["bbox"][3]) / 2
             kind = "superscript" if center < baseline_center else "subscript"
             if kind == "superscript" and footnotes and text.strip() in footnotes:
-                node = {
-                    "type": "footnote",
-                    "children": [{"type": "text", "text": footnotes[text.strip()]}],
-                }
+                nodes = [{"type": "text", "text": footnotes[text.strip()]}]
+                nodes = [{"type": "footnote", "children": nodes}]
                 if emitted is not None:
                     emitted.add(text.strip())
             else:
-                node = {"type": kind, "children": [node]}
+                nodes = [{"type": kind, "children": nodes}]
         elif run["italic"] and not suppress_italic:
-            node = {"type": "emphasis", "children": [node]}
+            nodes = [{"type": "emphasis", "children": nodes}]
         if run["bold"]:
-            node = {"type": "strong", "children": [node]}
+            nodes = [{"type": "strong", "children": nodes}]
         if run.get("underline"):
-            node = {"type": "underline", "children": [node]}
+            nodes = [{"type": "underline", "children": nodes}]
         if run.get("highlight"):
-            node = {"type": "highlight", "children": [node]}
+            nodes = [{"type": "highlight", "children": nodes}]
         if run.get("url"):
-            node = {"type": "link", "url": run["url"], "children": [node]}
-        append(node)
+            nodes = [{"type": "link", "url": run["url"], "children": nodes}]
+        append(nodes[0])
+        result.extend(nodes[1:])
         if trailing:
             append({"type": "text", "text": trailing})
     return result
@@ -739,6 +931,19 @@ def _enclosing_cell(item: dict[str, Any], paths: list[list[float]]) -> list[floa
     )
 
 
+def _fills_grid(rows: list[list[Any]], width: int) -> bool:
+    """Whether the cells cover every column of every row exactly once."""
+    spans = {"colspan": 1, "rowspan": 1}
+    grid = [
+        [{**spans, **cell} if isinstance(cell, dict) else spans for cell in row] for row in rows
+    ]
+    try:
+        _validate_table_grid(grid, width, "rows")
+    except DocumentError:
+        return False
+    return True
+
+
 def _bordered_spanning_table(
     rows: list[list[dict[str, Any]]], start: int, body_size: float, paths: list[list[float]]
 ) -> tuple[int, dict[str, Any]] | None:
@@ -772,6 +977,7 @@ def _bordered_spanning_table(
         for row, _ in candidate_rows
     ]
     body_rows = []
+    merged = [0] * len(centers)  # how many more rows the cells above reach into
     found_span = False
     for row_index, (row, regions) in enumerate(candidate_rows[1:], 1):
         cells = []
@@ -798,8 +1004,13 @@ def _bordered_spanning_table(
                 if colspan > 1:
                     cell["colspan"] = colspan
             cells.append((columns[0], cell))
+            for column in columns:
+                merged[column] = rowspan
+        # A cell without text left no trace so far.
+        cells += [(n, []) for n in range(len(centers)) if n not in covered and not merged[n]]
+        merged = [max(0, rows_left - 1) for rows_left in merged]
         body_rows.append([cell for _, cell in sorted(cells, key=lambda pair: pair[0])])
-    if not found_span:
+    if not found_span or not _fills_grid(body_rows, len(header)):
         return None
     return len(candidate_rows), {
         "type": "table",
@@ -863,7 +1074,7 @@ def _vector_figure_regions(
     """Preserve obvious multi-part vector artwork as cropped local PNG figures."""
     if output_dir is None:
         return []
-    page_width, _ = page.get_size()
+    page_width, page_height = page.get_size()
     paths = _page_paths(page)
     candidates = []
     for bounds in paths:
@@ -873,6 +1084,8 @@ def _vector_figure_regions(
         labels = [item for item in items if _inside(item["bbox"], bounds)]
         if (
             width >= page_width * 0.35
+            # A frame around the whole page is no figure; its text is the document.
+            and not (width >= page_width * 0.95 and height >= page_height * 0.95)
             and height >= body_size * 4
             and len(enclosed) >= 5
             and len(labels) >= 2
@@ -904,12 +1117,15 @@ def _vector_figure_regions(
             min(page_image.width, int((bounds[2] + padding) * 2 + 0.999)),
             min(page_image.height, int((bounds[3] + padding) * 2 + 0.999)),
         ]
+        if crop[0] >= crop[2] or crop[1] >= crop[3]:  # A form can put it outside the page.
+            continue
         target = output_dir / f"page-{page_number}-vector-{figure_number}.png"
         page_image.crop(tuple(crop)).save(target)
         alt = ", ".join(label["text"].strip() for label in labels if label["text"].strip())
         result.append(
             {
                 "bbox": bounds,
+                "labels": True,
                 "block": {
                     "type": "figure",
                     "src": _asset_source(target, asset_base),
@@ -941,7 +1157,6 @@ def _raster_figure_regions(
     for figure_number, item in enumerate(
         page.get_objects(filter=(pdfium.raw.FPDF_PAGEOBJ_IMAGE,), max_depth=8), 1
     ):
-        left, bottom, right, top = item.get_bounds()
         bitmap = item.get_bitmap(render=True, scale_to_original=True)
         try:
             image = bitmap.to_pil().convert("RGB")
@@ -955,7 +1170,7 @@ def _raster_figure_regions(
             assets[digest] = target
         result.append(
             {
-                "bbox": [left, height - top, right, height - bottom],
+                "bbox": _from_top(_page_bounds(item), height),
                 "block": {
                     "type": "figure",
                     "src": _asset_source(target, asset_base),
@@ -1185,11 +1400,13 @@ def extract_text_pdf(
     end: int | None = None,
     assets_dir: Path | None = None,
     asset_base: Path | None = None,
+    *,
+    gaps: bool = False,
 ) -> dict[str, Any]:
     document = pdfium.PdfDocument(path)
     try:
         pages = list(_range(document, start, end))
-        objects = [_objects(document[number]) for number in pages]
+        objects = _document_objects(document, pages, gaps=gaps)
         dropped_internal_links = _drop_out_of_range_internal_links(objects, pages)
         sizes = [
             item["size"]
@@ -1307,7 +1524,9 @@ def extract_text_pdf(
                     (
                         region
                         for region in figure_regions[page_index]
-                        if any(_inside(item["bbox"], region["bbox"]) for item in row)
+                        # Only the text of a vector figure stays, as its description.
+                        if region.get("labels")
+                        and any(_inside(item["bbox"], region["bbox"]) for item in row)
                     ),
                     None,
                 )
@@ -1550,7 +1769,7 @@ def positioned_text(path: Path, start: int = 1, end: int | None = None) -> list[
     document = pdfium.PdfDocument(path)
     try:
         pages = list(_range(document, start, end))
-        objects = [_objects(document[number]) for number in pages]
+        objects = _document_objects(document, pages)
         _drop_out_of_range_internal_links(objects, pages)
         result = []
         for number, page_objects in zip(pages, objects, strict=True):

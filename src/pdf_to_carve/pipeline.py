@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import json
 import math
+import re
 import shutil
 import subprocess
 import tempfile
@@ -150,6 +151,30 @@ class ConversionResult:
             for index, message in _lost_row_merges(self.document)
         )
         return MigrationReport(2, self.source_format, findings)
+
+
+# Text that a document cannot hold: control characters and halves of a character pair.
+_UNREADABLE = re.compile(r"[\x00-\x08\x0b\x0c\x0e-\x1f\x7f\ud800-\udfff]")
+
+
+def _readable(value: Any) -> Any:
+    """Show a glyph for which the PDF names no character as a replacement character."""
+    if isinstance(value, str):
+        return _UNREADABLE.sub("\N{REPLACEMENT CHARACTER}", value)
+    if isinstance(value, list):
+        return [_readable(item) for item in value]
+    if isinstance(value, dict):
+        return {key: item if key == "src" else _readable(item) for key, item in value.items()}
+    return value
+
+
+def _extracted(raw: dict[str, Any]) -> dict[str, Any]:
+    """Return the text of a PDF as a valid document, with a note on glyphs it does not name."""
+    readable = _readable(raw)
+    if "\N{REPLACEMENT CHARACTER}" in json.dumps(readable, ensure_ascii=False):
+        note = "the PDF names no character for some glyphs; the text holds U+FFFD instead"
+        readable["diagnostics"] = [*readable.get("diagnostics", []), note]
+    return readable
 
 
 def _short_source(source: str) -> str:
@@ -389,7 +414,7 @@ def convert(path: Path, options: ConversionOptions | None = None) -> ConversionR
     if selected == "text":
         if not is_pdf:
             raise ValueError("text mode supports PDF input only")
-        raw = (
+        raw = _extracted(
             pdfium_extract_text(
                 path,
                 options.start_page,
@@ -430,18 +455,20 @@ def convert(path: Path, options: ConversionOptions | None = None) -> ConversionR
             if selected == "hybrid":
                 if not is_pdf:
                     raise ValueError("hybrid mode supports PDF input only")
-                baseline = (
+                baseline = _extracted(
                     pdfium_extract_text(
                         path,
                         options.start_page,
                         options.end_page,
                         options.assets_dir,
                         options.output_dir,
+                        gaps=True,
                     )
                     if options.pdf_backend == "pdfium"
                     else extract_text(path, options.start_page, options.end_page)
                 )
-                context = evidence_prompt(positioned(path, options.start_page, options.end_page))
+                evidence = positioned(path, options.start_page, options.end_page)
+                context = evidence_prompt(_readable(evidence))
                 baseline_json = _baseline_prompt(baseline)
                 context += f"\nTRUSTED TEXT-MODE BASELINE JSON:\n{baseline_json}"
                 context += (

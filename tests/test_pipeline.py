@@ -559,3 +559,273 @@ def test_text_of_endless_size_leaves_no_column_gap(edge: float) -> None:
     assert pdfium_backend._column_gap([label, value], 1, places, 11.0)
     assert not pdfium_backend._column_gap([label, endless], 1, places, 11.0)
     assert not pdfium_backend._column_gap([endless, value], 1, places, 11.0)
+
+
+def _line(y: int, texts: str, font: str = "/helv 11 Tf") -> str:
+    return f"BT {font} 60 {y} Td {texts} ET"
+
+
+@pytest.mark.parametrize("font", ["/helv 11 Tf", "/hebo 11 Tf", "/helv 11 Tf 2 Tc"])
+@pytest.mark.parametrize("texts", ["[(May) -10000 ({})] TJ", "(May                       {}) Tj"])
+def test_a_label_does_not_reach_across_a_gap_in_one_text(
+    tmp_path: Path, font: str, texts: str
+) -> None:
+    pdf = tmp_path / "chart.pdf"
+    labels = [_line(y, texts.format(day), font) for y, day in ((500, 1), (460, 2))]
+    values = [_bold(300, 500, "10"), _bold(300, 460, "20")]
+    _chart_pdf(pdf, [labels[0], values[0], labels[1], values[1]])
+    chart = _chart(Sales=[10, 20])
+    assert chart not in _hybrid_blocks(pdf, chart)
+    label = "*May {}*" if "hebo" in font else "May {}"
+    text = convert(pdf, ConversionOptions(mode="text")).source
+    assert text.endswith(f"\n\nSales\n\n{label.format(1)} *10*\n\n{label.format(2)} *20*\n")
+
+
+@pytest.mark.parametrize("texts", ["(May {}) Tj", "[(May) -900 ({})] TJ"])
+@pytest.mark.parametrize("spacing", [0, 2, 7])
+def test_a_label_keeps_its_word_space_in_one_text(tmp_path: Path, texts: str, spacing: int) -> None:
+    pdf = tmp_path / "chart.pdf"
+    font = f"/helv 11 Tf {spacing} Tc"
+    labels = [_line(y, texts.format(day), font) for y, day in ((500, 1), (460, 2))]
+    values = [_bold(300, 500, "10"), _bold(300, 460, "20")]
+    _chart_pdf(pdf, [labels[0], values[0], labels[1], values[1]])
+    chart = _chart(Sales=[10, 20])
+    assert _hybrid_blocks(pdf, chart)[5:] == [chart]
+
+
+def test_a_gap_in_one_text_sets_a_label_apart_from_its_value(tmp_path: Path) -> None:
+    pdf = tmp_path / "chart.pdf"
+    rows = [_line(500, "[(May 1) -9000 (10)] TJ"), _line(460, "[(May 2) -9000 (20)] TJ")]
+    _chart_pdf(pdf, rows)
+    chart = _chart(Sales=[10, 20])
+    assert _hybrid_blocks(pdf, chart)[5:] == [chart]
+
+
+def test_a_gap_after_a_list_marker_leaves_the_item(tmp_path: Path) -> None:
+    pdf = tmp_path / "list.pdf"
+    rows = [_line(500 - 20 * n, f"[({n}.) -3000 (Item) -3000 ({n}0)] TJ") for n in (1, 2)]
+    _chart_pdf(pdf, rows)
+    text = convert(pdf, ConversionOptions(mode="text")).source
+    assert text.endswith("\n\n1. Item 10\n2. Item 20\n")
+
+
+SCALED = "22 Tf .5 0 0 .5"
+
+
+@pytest.mark.parametrize("drawing", ["form", "nested", "scaled form", "scaled text"])
+def test_the_page_decides_which_texts_belong_together(tmp_path: Path, drawing: str) -> None:
+    pdf = tmp_path / "chart.pdf"
+    forms, commands = {}, []
+    for index, (label, value) in enumerate(COLUMNS):
+        y = 500 - 40 * index
+        if drawing == "scaled text":
+            commands += [_bold(60, y, label[1], SCALED), _bold(110, y, value[1], SCALED)]
+            continue
+        place = "1 0 0 1 107 0 cm"
+        forms[f"V{index}"] = _bold(93, y, value[1])
+        if drawing == "nested":
+            place = "1 0 0 1 50 0 cm"
+            forms[f"V{index}"] = f"q 1 0 0 1 57 0 cm {_bold(93, y, value[1])} Q"
+        elif drawing == "scaled form":
+            place = f".5 0 0 .5 200 {y} cm"
+            forms[f"V{index}"] = _bold(0, 0, value[1], "22 Tf 1 0 0 1")
+        commands += [_bold(60, y, label[1]), f"q {place} /V{index} Do Q"]
+    _chart_pdf(pdf, commands, forms)
+    chart = _chart(Sales=[10, 20])
+    assert _hybrid_blocks(pdf, chart)[5:] == [chart]
+    text = convert(pdf, ConversionOptions(mode="text")).source
+    assert text.endswith("\n\nSales\n\n*May 1* *10*\n\n*May 2* *20*\n")
+
+
+def test_a_line_in_a_form_underlines_the_text_above_it(tmp_path: Path) -> None:
+    pdf = tmp_path / "form.pdf"
+    line = f"{_line(100, '(Read this now) Tj')} 60 98 70 .6 re f"
+    _chart_pdf(pdf, ["q 1 0 0 1 100 300 cm /F Do Q"], {"F": line})
+    text = convert(pdf, ConversionOptions(mode="text")).source
+    assert text.endswith("\n\n{_Read this now_}\n")
+
+
+def test_a_list_printed_by_a_browser_stays_a_list(tmp_path: Path) -> None:
+    pdf = tmp_path / "list.pdf"
+    scale = 0.75
+    size = 9 / scale
+    items = [f"1 0 0 1 {72 / scale} {y / scale} Tm (Item) Tj" for y in (500, 485, 470)]
+    start = f"1 0 0 1 {60 / scale} {520 / scale} Tm (Things) Tj"
+    plain = [f"1 0 0 1 {60 / scale} {y / scale} Tm (Text) Tj" for y in range(440, 240, -20)]
+    content = " ".join([start, *items, *plain])
+    _chart_pdf(pdf, [f"q {scale} 0 0 {scale} 0 0 cm BT /helv {size} Tf {content} ET Q"])
+    text = convert(pdf, ConversionOptions(mode="text")).source
+    assert "\n\n- Item\n- Item\n- Item\n\n" in text
+
+
+@pytest.mark.parametrize("mode", ["text", "hybrid"])
+def test_a_word_split_at_a_line_end_keeps_its_hyphen(tmp_path: Path, mode: str) -> None:
+    pdf = tmp_path / "hyphen.pdf"
+    _chart_pdf(pdf, [_line(500, "(A well-) Tj"), _line(487, "(known problem) Tj")])
+    answer = {"version": 1, "blocks": []}
+    with patch("pdf_to_carve.pipeline.transcribe_images", return_value=answer) as asked:
+        result = convert(pdf, ConversionOptions(mode=mode, api_key="x"))
+    assert result.source.endswith("\n\nA well-known problem\n")
+    assert not result.document.diagnostics
+    if mode == "hybrid":
+        assert "\x02" not in asked.call_args.kwargs["context"]
+
+
+@pytest.mark.parametrize("backend", ["pdfium", "pymupdf"])
+def test_a_glyph_without_a_character_does_not_stop_the_conversion(
+    tmp_path: Path, backend: str
+) -> None:
+    pdf = tmp_path / "glyphs.pdf"
+    _chart_pdf(pdf, [_line(500, r"(Code \002 and \033 here) Tj")])
+    result = convert(pdf, ConversionOptions(mode="text", pdf_backend=backend))
+    assert result.source.endswith(
+        "Code \N{REPLACEMENT CHARACTER} and \N{REPLACEMENT CHARACTER} here\n"
+    )
+    assert "U+FFFD" in str(result.document.diagnostics)
+
+
+@pytest.mark.parametrize("empty", [0, 1])
+def test_a_spanning_table_keeps_a_cell_without_text(tmp_path: Path, empty: int) -> None:
+    pdf = tmp_path / "table.pdf"
+    texts = [["", "10"], ["North", ""]][empty]
+    cells = [
+        (60, 500, 100, "Region"),
+        (160, 500, 100, "Sales"),
+        (60, 470, 200, "All regions"),
+        (60, 440, 100, texts[0]),
+        (160, 440, 100, texts[1]),
+        (60, 410, 100, "South"),
+        (160, 410, 100, "5"),
+    ]
+    commands = [f"{x} {y} {width} 30 re S" for x, y, width, _ in cells]
+    commands += [
+        f"BT /helv 11 Tf {x + 10} {y + 10} Td ({text}) Tj ET" for x, y, _, text in cells if text
+    ]
+    _chart_pdf(pdf, commands)
+    result = convert(pdf, ConversionOptions(mode="text"))
+    (table,) = [
+        block for block in document_to_json(result.document)["blocks"] if block["type"] == "table"
+    ]
+    row = [
+        cell.get("content", cell) if isinstance(cell, dict) else cell for cell in table["rows"][1]
+    ]
+    assert row == [[{"type": "text", "text": text}] if text else [] for text in texts]
+    assert len(table["rows"]) == 3
+
+
+@pytest.mark.parametrize(
+    ("texts", "value", "late"),
+    [
+        ("[(May) -9000 ({0})] TJ", True, 120),
+        ("[(May) -9000 ({0})] TJ", True, 189),
+        ("[(May {0}) -9000 ({0}0)] TJ", False, 120),
+        ("[(May {0}) -9000 ({0}0)] TJ", False, 204),
+    ],
+)
+def test_a_number_in_or_beside_a_gap_of_one_text_leaves_no_chart(
+    tmp_path: Path, texts: str, value: bool, late: int
+) -> None:
+    pdf = tmp_path / "chart.pdf"
+    commands = []
+    for y, day in ((500, 1), (460, 2)):
+        commands += [_line(y, texts.format(day))]
+        commands += [_bold(300, y, f"{day}0")] if value else []
+    _chart_pdf(pdf, [*commands, _bold(late, 500, "7"), _bold(late, 460, "7")])
+    chart = _chart(Sales=[10, 20])
+    assert chart not in _hybrid_blocks(pdf, chart)
+
+
+def test_words_of_one_spaced_letter_stay_one_label(tmp_path: Path) -> None:
+    pdf = tmp_path / "chart.pdf"
+    font = "/helv 11 Tf 7 Tc"
+    labels = [_line(500, "(A 1) Tj", font), _line(460, "(A 2) Tj", font)]
+    values = [_bold(300, 500, "10"), _bold(300, 460, "20")]
+    _chart_pdf(pdf, [labels[0], values[0], labels[1], values[1]])
+    chart = _chart(Sales=[10, 20])
+    chart["text"] = chart["text"].replace("May", "A")
+    assert _hybrid_blocks(pdf, chart)[5:] == [chart]
+
+
+@pytest.mark.parametrize("scale", [0.75, 0.5])
+def test_texts_of_another_scale_keep_the_word_spaces(tmp_path: Path, scale: float) -> None:
+    pdf = tmp_path / "mixed.pdf"
+    font = f"{11 / scale} Tf {scale} 0 0 {scale}"
+    other = [_bold(60, 400 - 25 * index, "Text", font) for index in range(11)]
+    _chart_pdf(pdf, [_bold(60, 500, "Test"), _bold(86, 500, "body"), *other])
+    assert "*Test* *body*" in convert(pdf, ConversionOptions(mode="text")).source
+
+
+@pytest.mark.parametrize("stretch", [125, 140])
+def test_stretched_text_keeps_its_size(tmp_path: Path, stretch: int) -> None:
+    pdf = tmp_path / "wide.pdf"
+    wide = f"/hebo 11 Tf {stretch} Tz (Wide) Tj 100 Tz /helv 11 Tf ( text) Tj"
+    _chart_pdf(pdf, [f"BT 60 500 Td {wide} ET"])
+    source = convert(pdf, ConversionOptions(mode="text")).source
+    assert source.endswith("\n\n*Wide* text\n")
+
+
+def test_a_figure_that_a_form_puts_outside_the_page_is_no_image(tmp_path: Path) -> None:
+    pdf = tmp_path / "outside.pdf"
+    boxes = ["20 300 300 200 re S", *(f"{30 + 50 * n} 350 40 40 re S" for n in range(5))]
+    form = " ".join([*boxes, _bold(40, 360, "Plan"), _bold(100, 360, "Build")])
+    for shift, images in ((0, 1), (700, 0)):
+        _chart_pdf(pdf, [f"q 1 0 0 1 {shift} 0 cm /F Do Q"], {"F": form})
+        assets = tmp_path / f"assets{shift}"
+        convert(pdf, ConversionOptions(mode="text", assets_dir=assets))
+        assert len(list(assets.iterdir())) == images
+
+
+@pytest.mark.parametrize("code", ["034", "037"])
+def test_a_glyph_without_a_character_at_the_edge_is_reported(tmp_path: Path, code: str) -> None:
+    pdf = tmp_path / "glyphs.pdf"
+    _chart_pdf(pdf, [_line(500, rf"(Total \{code}) Tj")])
+    result = convert(pdf, ConversionOptions(mode="text"))
+    assert result.source.endswith("Total \N{REPLACEMENT CHARACTER}\n")
+    assert "U+FFFD" in str(result.document.diagnostics)
+
+
+def test_a_slant_does_not_make_a_heading_larger(tmp_path: Path) -> None:
+    pdf = tmp_path / "slant.pdf"
+    fonts = ["18 Tf 1 0 0 1", "18 Tf 1 0 .25 1", "18 Tf 1 0 0 1"]
+    _chart_pdf(pdf, [_bold(60, 500 - 40 * n, "Part", font) for n, font in enumerate(fonts)])
+    source = convert(pdf, ConversionOptions(mode="text")).source
+    assert source.endswith("\n\n= Part\n\n= Part\n\n= Part\n")
+
+
+def test_a_list_of_a_browser_with_wide_markers_is_no_table(tmp_path: Path) -> None:
+    pdf = tmp_path / "list.pdf"
+    texts = " ".join(
+        f"1 0 0 1 60 {600 - 16 * n} Tm ({n}.) Tj 1 0 0 1 90 {600 - 16 * n} Tm (Item) Tj"
+        for n in (1, 2, 3)
+    )
+    plain = " ".join(f"1 0 0 1 60 {500 - 30 * n} Tm (Text) Tj" for n in range(8))
+    _chart_pdf(pdf, [f"q .75 0 0 .75 0 0 cm BT /helv 16 Tf {texts} {plain} ET Q"])
+    source = convert(pdf, ConversionOptions(mode="text")).source
+    assert "\n\n1. Item\n2. Item\n3. Item\n\n" in source
+
+
+@pytest.mark.parametrize("form", [False, True])
+def test_text_over_a_background_image_stays(tmp_path: Path, form: bool) -> None:
+    document = pymupdf.open()
+    page = document.new_page(width=600, height=800)
+    pixels = pymupdf.Pixmap(pymupdf.csRGB, pymupdf.IRect(0, 0, 4, 4))
+    if form:
+        source = pymupdf.open()
+        source.new_page(width=600, height=800).insert_image(page.rect, pixmap=pixels)
+        page.show_pdf_page(page.rect, source)
+    else:
+        page.insert_image(page.rect, pixmap=pixels)
+    page.insert_text((60, 300), "Important text")
+    pdf = tmp_path / "background.pdf"
+    document.save(pdf)
+    options = ConversionOptions(mode="text", assets_dir=tmp_path / "assets")
+    source = convert(pdf, options).source
+    assert "Important text" in source and "-raster-" in source
+
+
+def test_a_frame_around_the_page_is_no_figure(tmp_path: Path) -> None:
+    pdf = tmp_path / "frame.pdf"
+    boxes = ["0 0 600 800 re S", *(f"{60 + 50 * n} 100 40 40 re S" for n in range(5))]
+    _chart_pdf(pdf, boxes)
+    source = convert(pdf, ConversionOptions(mode="text", assets_dir=tmp_path / "assets")).source
+    assert source.endswith("one\n\ntwo\n\nthree\n\nfour\n\nfive\n\nSales\n")

@@ -1,4 +1,5 @@
 import json
+import re
 from pathlib import Path
 from typing import Any
 from unittest.mock import patch
@@ -784,6 +785,49 @@ def test_a_browser_text_has_a_space_only_where_the_page_shows_one(
     pdf = tmp_path / "printed.pdf"
     _chart_pdf(pdf, [_printed(600 - 30 * n, gap, *texts) for n in range(9)])
     assert line in convert(pdf, ConversionOptions(mode="text")).source
+
+
+@pytest.mark.parametrize("scale", [1, 0.75, 0.5])
+def test_the_margins_of_quotes_and_brackets_in_code_are_no_spaces(
+    tmp_path: Path, scale: float
+) -> None:
+    pdf = tmp_path / "code.pdf"
+    x, commands = 100.0, []
+    for text in ("$all->find(", "'all'", ", [", "'limit'", "])"):
+        advance = pymupdf.get_text_length(text, "cour", 12)
+        escaped = re.sub(r"([()])", r"\\\1", text)
+        commands.append(f"1 0 0 1 {x} {{0}} Tm ({escaped}) Tj")
+        x += advance
+    line = f"q {scale} 0 0 {scale} 0 0 cm BT /cour 12 Tf {' '.join(commands)} ET Q"
+    _chart_pdf(pdf, [line.format(600 - 30 * n) for n in range(5)])
+    source = convert(pdf, ConversionOptions(mode="text")).source
+    assert "find('all', ['limit'])" in source
+
+
+@pytest.mark.parametrize(
+    ("font", "words", "space"),
+    [("helv", ["5", "4", "3", "2", "1"], 0.278), ("hebo", ["main", "idea"], 0.15)],
+)
+def test_narrow_spaces_at_full_size_stay(
+    tmp_path: Path, font: str, words: list[str], space: float
+) -> None:
+    pdf = tmp_path / "narrow.pdf"
+    document = pymupdf.open()
+    page = document.new_page()
+    x = 100.0
+    for word in words:
+        page.insert_text((x, 100), word, fontname=font, fontsize=12)
+        x += pymupdf.get_text_length(word, font, 12) + space * 12
+    document.save(pdf)
+    source = convert(pdf, ConversionOptions(mode="text")).source
+    assert " ".join(words) in source.replace("*", "")
+
+
+def test_a_blank_cell_of_compressed_code_stays(tmp_path: Path) -> None:
+    pdf = tmp_path / "narrow-code.pdf"
+    letters = "BT /cour 12 Tf 0.5 0 0 1 100 {0} Tm (A) Tj 0.5 0 0 1 107.2 {0} Tm (B) Tj ET"
+    _chart_pdf(pdf, [letters.format(600 - 30 * n) for n in range(5)])
+    assert "A B" in convert(pdf, ConversionOptions(mode="text")).source
 
 
 @pytest.mark.parametrize(("first", "gap", "text"), [("2", 0.2, "23 23"), ("2 ", 0.278, "2 3 2 3")])

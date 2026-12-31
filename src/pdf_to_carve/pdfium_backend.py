@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import ctypes
 import hashlib
+import itertools
 import json
 import math
 import os
@@ -17,6 +18,9 @@ from typing import Any
 import pypdfium2 as pdfium
 
 from .model import DocumentError, _validate_table_grid
+
+# A gap wider than this share of the font size is a word space.
+WORD_GAP = 0.25
 
 
 def _page_links(page: pdfium.PdfPage) -> list[dict[str, Any]]:
@@ -228,6 +232,42 @@ def _restore_hyphens(fragments: list[dict[str, Any]], text_page: pdfium.PdfTextP
             fragment["text"] = fragment["text"].rstrip()[:-1] + "-"
 
 
+def _mark_spaces(fragments: list[dict[str, Any]], text_page: pdfium.PdfTextPage) -> None:
+    """Note the text objects before which PDFium sees a word space.
+
+    A browser prints at 0.75, so a gap can be wide for the size on the page and narrow for the
+    font size: a space, or the margin of a letter. Only a page with such a gap is read. Between
+    two single letters or digits only a space in the PDF counts, since PDFium also adds one for
+    letter spacing.
+    """
+    pairs = {}
+    for before, after in itertools.pairwise(fragments):
+        gap = after["bbox"][0] - before["bbox"][2]
+        least = max(before["points"], after["points"]) * WORD_GAP
+        if least < gap < least * 1.5:
+            pairs[before["object"], after["object"]] = before, after
+    if not pairs:
+        return
+    previous, spaced, drawn = None, False, False
+    for index in range(text_page.count_chars()):
+        if chr(pdfium.raw.FPDFText_GetUnicode(text_page.raw, index)).isspace():
+            spaced = True
+            drawn = drawn or pdfium.raw.FPDFText_IsGenerated(text_page.raw, index) == 0
+            continue
+        key = _object_key(pdfium.raw.FPDFText_GetTextObject(text_page.raw, index))
+        if key is None:
+            continue
+        if spaced and (previous, key) in pairs:
+            before, after = pairs[previous, key]
+            ends = before["text"].strip(), after["text"].strip()
+            single = any(
+                all(len(text) == 1 and kind(text) for text in ends)
+                for kind in (str.isalpha, str.isdigit)
+            )
+            after["spaced"] = drawn or not single
+        previous, spaced, drawn = key, False, False
+
+
 def _glyph_width(text_page: pdfium.PdfTextPage, index: int, box: Any, *, upright: bool) -> float:
     pdfium.raw.FPDFText_GetLooseCharBox(text_page.raw, index, box)
     return abs(box.right - box.left if upright else box.top - box.bottom)
@@ -396,6 +436,7 @@ def _fragments(page: pdfium.PdfPage, *, gaps: bool = False) -> list[dict[str, An
                 }
             )
         _restore_hyphens(fragments, text_page)
+        _mark_spaces(fragments, text_page)
         if gaps:
             _mark_gaps(fragments, text_page)
         _indent(fragments, text_page)
@@ -464,7 +505,7 @@ def _objects(
         if (
             not previous["text"].endswith((" ", "\t"))
             and not item["text"].startswith((" ", "\t"))
-            and gap > points * 0.25
+            and gap > (points if item.get("spaced") else em) * WORD_GAP
         ):
             separator = " "
         if (

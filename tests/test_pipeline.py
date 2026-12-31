@@ -387,7 +387,7 @@ def _chart_pdf(path: Path, commands: list[str], forms: dict[str, str] | None = N
     ] + commands
     document = pymupdf.open()
     page = document.new_page(width=600, height=800)
-    fonts = {name: page.insert_font(fontname=name) for name in ("hebo", "helv")}
+    fonts = {name: page.insert_font(fontname=name) for name in ("hebo", "helv", "cour")}
     names = " ".join(f"/{name} {xref} 0 R" for name, xref in fonts.items())
     objects = []
     for name, content in (forms or {}).items():
@@ -753,6 +753,60 @@ def test_texts_of_another_scale_keep_the_word_spaces(tmp_path: Path, scale: floa
     other = [_bold(60, 400 - 25 * index, "Text", font) for index in range(11)]
     _chart_pdf(pdf, [_bold(60, 500, "Test"), _bold(86, 500, "body"), *other])
     assert "*Test* *body*" in convert(pdf, ConversionOptions(mode="text")).source
+
+
+def _printed(y: int, gap: float, *texts: str) -> str:
+    """Return a line of a browser, which prints at 0.75, with a gap between its texts.
+
+    The gap is a share of the font size and comes on top of the margins of the letters.
+    """
+    x, commands = 100.0, []
+    for text in texts:
+        commands.append(f"1 0 0 1 {x} {y} Tm ({text}) Tj")
+        x += pymupdf.get_text_length(text, "cour", 12) + gap * 12
+    return f"q .75 0 0 .75 0 0 cm BT /cour 12 Tf {' '.join(commands)} ET Q"
+
+
+@pytest.mark.parametrize(
+    ("texts", "gap", "line"),
+    [
+        (("this.path", ".join"), 0, "this.path.join"),
+        (("carve", ".", "md"), 0, "carve.md"),
+        (("use", "Tabs"), 0.17, "use Tabs"),
+        (("at 5", "V"), 0.17, "at 5 V"),
+        (("5", "V"), 0.17, "5 V"),
+        (("two passes:", "one"), 0.6, "two passes: one"),
+    ],
+)
+def test_a_browser_text_has_a_space_only_where_the_page_shows_one(
+    tmp_path: Path, texts: tuple[str, ...], gap: float, line: str
+) -> None:
+    pdf = tmp_path / "printed.pdf"
+    _chart_pdf(pdf, [_printed(600 - 30 * n, gap, *texts) for n in range(9)])
+    assert line in convert(pdf, ConversionOptions(mode="text")).source
+
+
+@pytest.mark.parametrize(("first", "gap", "text"), [("2", 0.2, "23 23"), ("2 ", 0.278, "2 3 2 3")])
+def test_digits_of_a_browser_are_apart_only_with_a_space(
+    tmp_path: Path, first: str, gap: float, text: str
+) -> None:
+    pdf = tmp_path / "digits.pdf"
+    second = 100 + pymupdf.get_text_length("2", "helv", 12) + gap * 12
+    digits = f"1 0 0 1 100 {{0}} Tm ({first}) Tj 1 0 0 1 {{1}} {{0}} Tm (3) Tj"
+    line = f"q .75 0 0 .75 0 0 cm BT /helv 12 Tf {digits} ET Q"
+    _chart_pdf(pdf, [line.format(y, second) for y in range(300, 600, 30)])
+    assert text in convert(pdf, ConversionOptions(mode="text")).source
+
+
+def test_an_unscaled_page_beside_pages_of_a_browser_keeps_its_spaces(tmp_path: Path) -> None:
+    pdf = tmp_path / "mixed.pdf"
+    _chart_pdf(pdf, ["BT /cour 9 Tf 1 0 0 1 75 450 Tm (use) Tj 1 0 0 1 92.73 450 Tm (Tabs) Tj ET"])
+    printed = tmp_path / "printed.pdf"
+    _chart_pdf(printed, [_printed(600 - 15 * n, 0, "Plain") for n in range(30)])
+    with pymupdf.open(pdf) as document, pymupdf.open(printed) as other:
+        document.insert_pdf(other)
+        document.saveIncr()
+    assert "use Tabs" in convert(pdf, ConversionOptions(mode="text")).source
 
 
 @pytest.mark.parametrize("stretch", [125, 140])

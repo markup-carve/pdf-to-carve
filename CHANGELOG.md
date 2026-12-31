@@ -2,13 +2,14 @@
 
 ## Unreleased
 
-## 0.2.5 - 2026-12-30
+## 0.2.5 - 2026-12-31
 
 ### Fixes
 
 - A word hyphenated at a line end, a glyph for which the PDF names no character, or an empty cell in a bordered table with merged cells no longer stops the conversion. An unnamed glyph becomes `U+FFFD` with a warning (#95).
 - Text over an image, such as a page background, no longer disappears with `--assets-dir`, and a frame around the page does not turn the page into a picture (#95).
 - Text, lines and images that a PDF draws through a form or at another scale are read at the size and place the page shows (#94, #95).
+- A space the page shows between two words of a browser's PDF, such as `use Tabs`, is no longer lost (#97).
 - Text extraction keeps amounts such as `1.5 mg` at the start of a line, footnotes in lists, repeated chapter titles, tables with different captions, and links inside the document (#82).
 - Image references are relative to the output file, so `--assets-dir` works outside its folder (#82).
 - Code keeps the indentation that a PDF holds as spaces (#85).

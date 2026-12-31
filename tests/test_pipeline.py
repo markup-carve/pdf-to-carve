@@ -387,7 +387,7 @@ def _chart_pdf(path: Path, commands: list[str], forms: dict[str, str] | None = N
     ] + commands
     document = pymupdf.open()
     page = document.new_page(width=600, height=800)
-    fonts = {name: page.insert_font(fontname=name) for name in ("hebo", "helv")}
+    fonts = {name: page.insert_font(fontname=name) for name in ("hebo", "helv", "cour")}
     names = " ".join(f"/{name} {xref} 0 R" for name, xref in fonts.items())
     objects = []
     for name, content in (forms or {}).items():
@@ -753,6 +753,35 @@ def test_texts_of_another_scale_keep_the_word_spaces(tmp_path: Path, scale: floa
     other = [_bold(60, 400 - 25 * index, "Text", font) for index in range(11)]
     _chart_pdf(pdf, [_bold(60, 500, "Test"), _bold(86, 500, "body"), *other])
     assert "*Test* *body*" in convert(pdf, ConversionOptions(mode="text")).source
+
+
+def _printed(y: int, gap: float, *texts: str) -> str:
+    """Return a line of a browser, which prints at 0.75, with a gap between its texts.
+
+    The gap is a share of the font size and comes on top of the margins of the letters.
+    """
+    x, commands = 100.0, []
+    for text in texts:
+        commands.append(f"1 0 0 1 {x} {y} Tm ({text}) Tj")
+        x += pymupdf.get_text_length(text, "cour", 12) + gap * 12
+    return f"q .75 0 0 .75 0 0 cm BT /cour 12 Tf {' '.join(commands)} ET Q"
+
+
+@pytest.mark.parametrize(
+    ("texts", "gap", "line"),
+    [
+        (("this.path", ".join"), 0, "this.path.join"),
+        (("carve", ".", "js"), 0, "carve.js"),
+        (("use", "Tabs"), 0.17, "use Tabs"),
+        (("two passes:", "one"), 0.6, "two passes: one"),
+    ],
+)
+def test_a_browser_text_has_a_space_only_where_the_page_shows_one(
+    tmp_path: Path, texts: tuple[str, ...], gap: float, line: str
+) -> None:
+    pdf = tmp_path / "printed.pdf"
+    _chart_pdf(pdf, [_printed(600 - 30 * n, gap, *texts) for n in range(9)])
+    assert line in convert(pdf, ConversionOptions(mode="text")).source
 
 
 @pytest.mark.parametrize("stretch", [125, 140])

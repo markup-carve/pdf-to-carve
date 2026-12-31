@@ -773,6 +773,8 @@ def _printed(y: int, gap: float, *texts: str) -> str:
         (("this.path", ".join"), 0, "this.path.join"),
         (("carve", ".", "js"), 0, "carve.js"),
         (("use", "Tabs"), 0.17, "use Tabs"),
+        (("at 5", "V"), 0.17, "at 5 V"),
+        (("5", "V"), 0.17, "5 V"),
         (("two passes:", "one"), 0.6, "two passes: one"),
     ],
 )

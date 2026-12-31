@@ -112,8 +112,4 @@ fixture and environment.
 
 ## Remaining local improvements
 
-1. Offer explicit source-code normalization separately from faithful extraction.
-2. Associate embedded raster figures with their document positions.
-3. Detect columns and other non-linear reading order.
-4. Extend table detection to spanning cells without guessing malformed grids.
-5. Resolve internal PDF destinations in addition to external URI annotations.
+Offer explicit source-code normalization separately from faithful extraction.

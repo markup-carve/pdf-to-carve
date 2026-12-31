@@ -237,16 +237,17 @@ def _mark_spaces(fragments: list[dict[str, Any]], text_page: pdfium.PdfTextPage)
 
     A browser prints at 0.75, so a gap can be wide for the size on the page and narrow for the
     font size: a space, or the margin of a letter. Only a page with such a gap is read. Between
-    two single letters PDFium takes letter spacing for spaces.
+    two single letters or digits PDFium takes letter spacing for spaces.
     """
-    if all(abs(item["size"]) <= item["points"] * 1.001 for item in fragments):
-        return
     pairs = {}
     for before, after in itertools.pairwise(fragments):
         gap = after["bbox"][0] - before["bbox"][2]
         least = max(before["points"], after["points"]) * WORD_GAP
         ends = [before["text"].strip(), after["text"].strip()]
-        letters = all(len(text) == 1 and text.isalpha() for text in ends)
+        letters = any(
+            all(len(text) == 1 and kind(text) for text in ends)
+            for kind in (str.isalpha, str.isdigit)
+        )
         if least < gap < least * 1.5 and not letters:
             pairs[before["object"], after["object"]] = after
     if not pairs:

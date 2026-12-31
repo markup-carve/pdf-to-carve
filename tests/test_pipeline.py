@@ -771,7 +771,7 @@ def _printed(y: int, gap: float, *texts: str) -> str:
     ("texts", "gap", "line"),
     [
         (("this.path", ".join"), 0, "this.path.join"),
-        (("carve", ".", "js"), 0, "carve.js"),
+        (("carve", ".", "md"), 0, "carve.md"),
         (("use", "Tabs"), 0.17, "use Tabs"),
         (("at 5", "V"), 0.17, "at 5 V"),
         (("5", "V"), 0.17, "5 V"),

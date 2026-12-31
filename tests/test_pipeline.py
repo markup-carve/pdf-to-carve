@@ -786,13 +786,16 @@ def test_a_browser_text_has_a_space_only_where_the_page_shows_one(
     assert line in convert(pdf, ConversionOptions(mode="text")).source
 
 
-def test_the_spacing_of_digits_in_the_text_of_a_browser_is_no_space(tmp_path: Path) -> None:
+@pytest.mark.parametrize(("first", "gap", "text"), [("2", 0.2, "23 23"), ("2 ", 0.278, "2 3 2 3")])
+def test_digits_of_a_browser_are_apart_only_with_a_space(
+    tmp_path: Path, first: str, gap: float, text: str
+) -> None:
     pdf = tmp_path / "digits.pdf"
-    second = 100 + pymupdf.get_text_length("2", "helv", 12) + 0.17 * 12
-    digits = "1 0 0 1 100 {0} Tm (2) Tj 1 0 0 1 {1} {0} Tm (2) Tj"
+    second = 100 + pymupdf.get_text_length("2", "helv", 12) + gap * 12
+    digits = f"1 0 0 1 100 {{0}} Tm ({first}) Tj 1 0 0 1 {{1}} {{0}} Tm (3) Tj"
     line = f"q .75 0 0 .75 0 0 cm BT /helv 12 Tf {digits} ET Q"
     _chart_pdf(pdf, [line.format(y, second) for y in range(300, 600, 30)])
-    assert "22" in convert(pdf, ConversionOptions(mode="text")).source
+    assert text in convert(pdf, ConversionOptions(mode="text")).source
 
 
 def test_an_unscaled_page_beside_pages_of_a_browser_keeps_its_spaces(tmp_path: Path) -> None:

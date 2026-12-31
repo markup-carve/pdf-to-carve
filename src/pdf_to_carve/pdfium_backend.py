@@ -237,32 +237,35 @@ def _mark_spaces(fragments: list[dict[str, Any]], text_page: pdfium.PdfTextPage)
 
     A browser prints at 0.75, so a gap can be wide for the size on the page and narrow for the
     font size: a space, or the margin of a letter. Only a page with such a gap is read. Between
-    two single letters or digits PDFium takes letter spacing for spaces.
+    two single letters or digits only a space in the PDF counts, since PDFium also adds one for
+    letter spacing.
     """
     pairs = {}
     for before, after in itertools.pairwise(fragments):
         gap = after["bbox"][0] - before["bbox"][2]
         least = max(before["points"], after["points"]) * WORD_GAP
-        ends = [before["text"].strip(), after["text"].strip()]
-        letters = any(
-            all(len(text) == 1 and kind(text) for text in ends)
-            for kind in (str.isalpha, str.isdigit)
-        )
-        if least < gap < least * 1.5 and not letters:
-            pairs[before["object"], after["object"]] = after
+        if least < gap < least * 1.5:
+            pairs[before["object"], after["object"]] = before, after
     if not pairs:
         return
-    previous, spaced = None, False
+    previous, spaced, drawn = None, False, False
     for index in range(text_page.count_chars()):
         if chr(pdfium.raw.FPDFText_GetUnicode(text_page.raw, index)).isspace():
             spaced = True
+            drawn = drawn or pdfium.raw.FPDFText_IsGenerated(text_page.raw, index) == 0
             continue
         key = _object_key(pdfium.raw.FPDFText_GetTextObject(text_page.raw, index))
         if key is None:
             continue
         if spaced and (previous, key) in pairs:
-            pairs[previous, key]["spaced"] = True
-        previous, spaced = key, False
+            before, after = pairs[previous, key]
+            ends = before["text"].strip(), after["text"].strip()
+            single = any(
+                all(len(text) == 1 and kind(text) for text in ends)
+                for kind in (str.isalpha, str.isdigit)
+            )
+            after["spaced"] = drawn or not single
+        previous, spaced, drawn = key, False, False
 
 
 def _glyph_width(text_page: pdfium.PdfTextPage, index: int, box: Any, *, upright: bool) -> float:

@@ -248,7 +248,8 @@ def _mark_spaces(fragments: list[dict[str, Any]], text_page: pdfium.PdfTextPage)
         gap = after["bbox"][0] - before["bbox"][2]
         least = max(before["points"], after["points"]) * WORD_GAP
         if least < gap <= _sure_space(before, after):
-            pairs[before["object"], after["object"]] = before, after, gap < least * 4 / 3
+            narrow = gap <= min(least * 4 / 3, max(before["wide"], after["wide"]) * WORD_GAP)
+            pairs[before["object"], after["object"]] = before, after, narrow
     if not pairs:
         return
     previous, spaced, drawn = None, False, False

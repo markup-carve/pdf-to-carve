@@ -823,6 +823,13 @@ def test_narrow_spaces_at_full_size_stay(
     assert " ".join(words) in source.replace("*", "")
 
 
+def test_a_blank_cell_of_compressed_code_stays(tmp_path: Path) -> None:
+    pdf = tmp_path / "narrow-code.pdf"
+    letters = "BT /cour 12 Tf 0.5 0 0 1 100 {0} Tm (A) Tj 0.5 0 0 1 107.2 {0} Tm (B) Tj ET"
+    _chart_pdf(pdf, [letters.format(600 - 30 * n) for n in range(5)])
+    assert "A B" in convert(pdf, ConversionOptions(mode="text")).source
+
+
 @pytest.mark.parametrize(("first", "gap", "text"), [("2", 0.2, "23 23"), ("2 ", 0.278, "2 3 2 3")])
 def test_digits_of_a_browser_are_apart_only_with_a_space(
     tmp_path: Path, first: str, gap: float, text: str

@@ -19,8 +19,10 @@ import pypdfium2 as pdfium
 
 from .model import DocumentError, _validate_table_grid
 
-# A gap wider than this share of the font size is a word space.
+# A gap wider than this share of the size on the page can be a word space.
 WORD_GAP = 0.25
+# The limit for a certain space, `_sure_space`, is at most this many times as wide.
+WIDE = 2
 
 
 def _page_links(page: pdfium.PdfPage) -> list[dict[str, Any]]:
@@ -233,19 +235,20 @@ def _restore_hyphens(fragments: list[dict[str, Any]], text_page: pdfium.PdfTextP
 
 
 def _mark_spaces(fragments: list[dict[str, Any]], text_page: pdfium.PdfTextPage) -> None:
-    """Note the text objects before which PDFium sees a word space.
+    """Note whether PDFium sees a word space before a text object.
 
-    A browser prints at 0.75, so a gap can be wide for the size on the page and narrow for the
-    font size: a space, or the margin of a letter. Only a page with such a gap is read. Between
-    two single letters or digits only a space in the PDF counts, since PDFium also adds one for
+    A browser shrinks its pages, so a gap can be wide for the size on the page and narrow for the
+    font size: a space, or the margins of two letters, which are broad around a quote or a bracket
+    in code. Only a page with such a gap is read. Between two single
+    letters or digits a narrow gap needs a space in the PDF, since PDFium also adds one for
     letter spacing.
     """
     pairs = {}
     for before, after in itertools.pairwise(fragments):
         gap = after["bbox"][0] - before["bbox"][2]
         least = max(before["points"], after["points"]) * WORD_GAP
-        if least < gap < least * 1.5:
-            pairs[before["object"], after["object"]] = before, after
+        if least < gap <= _sure_space(before, after):
+            pairs[before["object"], after["object"]] = before, after, gap < least * 4 / 3
     if not pairs:
         return
     previous, spaced, drawn = None, False, False
@@ -258,13 +261,13 @@ def _mark_spaces(fragments: list[dict[str, Any]], text_page: pdfium.PdfTextPage)
         if key is None:
             continue
         if spaced and (previous, key) in pairs:
-            before, after = pairs[previous, key]
+            before, after, narrow = pairs[previous, key]
             ends = before["text"].strip(), after["text"].strip()
             single = any(
                 all(len(text) == 1 and kind(text) for text in ends)
                 for kind in (str.isalpha, str.isdigit)
             )
-            after["spaced"] = drawn or not single
+            after["spaced"] = drawn or not (single and narrow)
         previous, spaced, drawn = key, False, False
 
 
@@ -424,6 +427,7 @@ def _fragments(page: pdfium.PdfPage, *, gaps: bool = False) -> list[dict[str, An
                     "text": text,
                     "size": float(item.get_font_size()),
                     "points": points,
+                    "wide": _widest_size(abs(item.get_font_size()), points),
                     "em": em,
                     "bbox": _from_top(shown, height),
                     "place": place,
@@ -443,6 +447,20 @@ def _fragments(page: pdfium.PdfPage, *, gaps: bool = False) -> list[dict[str, An
         return fragments
     finally:
         text_page.close()
+
+
+def _sure_space(before: dict[str, Any], after: dict[str, Any]) -> float:
+    """Return the gap from which two text objects are apart whatever PDFium says."""
+    if before["monospace"] and after["monospace"]:
+        # Letters fill a cell of 0.6 em, so even two margins are narrower than a space.
+        return max(before["points"], after["points"]) * WORD_GAP * WIDE
+    return max(before["wide"], after["wide"]) * WORD_GAP
+
+
+def _widest_size(size: float, points: float) -> float:
+    if not (math.isfinite(points) and points > 0):
+        return size
+    return min(max(size, points), points * WIDE)
 
 
 def _use_one_size_unit(fragments: list[dict[str, Any]]) -> None:
@@ -501,11 +519,12 @@ def _objects(
             rows.append(item)
             continue
         gap = max(0.0, new[0] - old[2])
+        sure = _sure_space(previous | {"monospace": previous["runs"][-1]["monospace"]}, item)
         separator = ""
         if (
             not previous["text"].endswith((" ", "\t"))
             and not item["text"].startswith((" ", "\t"))
-            and gap > (points if item.get("spaced") else em) * WORD_GAP
+            and gap > (points * WORD_GAP if item.get("spaced") else sure)
         ):
             separator = " "
         if (
@@ -523,6 +542,7 @@ def _objects(
         previous["runs"].append(run)
         previous["size"] = em
         previous["points"] = points
+        previous["wide"] = max(previous["wide"], item["wide"])
         previous["bbox"] = [
             min(old[0], new[0]),
             min(old[1], new[1]),

@@ -12,6 +12,7 @@ import re
 import statistics
 from bisect import bisect_left
 from collections.abc import Iterator
+from itertools import pairwise
 from pathlib import Path
 from typing import Any
 
@@ -644,10 +645,11 @@ _PAGE_OF_TOTAL = re.compile(
     r"(?<![\w.,/])(\d+)\s*(?:/|\b(?:of|von|de|di|af|av|sur|van|z)\b)\s*(\d+)\b(?![.,/]\d)"
 )
 _LONE_PAGE_NUMBER = re.compile(r"(?:\d+|([-|\u2013\u2014\u00b7\u2022])\s*\d+\s*\1)")
-_MONEY = re.compile(
-    r"[$\u00a3\u00a5\u20ac\u20b9]\s*\d|\d\s*[$\u00a3\u00a5\u20ac\u20b9]"
-    r"|\b(?:usd|eur|gbp|chf|jpy|cny|inr|cad|aud|nzd|sek|nok|dkk|pln|czk|huf|brl)\b"
+_CURRENCY = (
+    r"(?:[$\u00a3\u00a5\u20ac\u20b9]"
+    r"|\b(?:usd|eur|gbp|chf|jpy|cny|inr|cad|aud|nzd|sek|nok|dkk|pln|czk|huf|brl)\b)"
 )
+_MONEY = re.compile(rf"{_CURRENCY}\s*[-+]?\d|\d\s*{_CURRENCY}")
 
 
 def _margin(row: list[dict[str, Any]], page_height: float) -> tuple[str, float] | None:
@@ -725,14 +727,16 @@ def _furniture_keys(
 def _heads_body_table(
     rows: list[list[dict[str, Any]]], index: int, page_height: float, body_size: float
 ) -> bool:
-    """Whether the row is the header of a table that continues below the page margin."""
-    height = _is_simple_table(rows, index, body_size)
-    if not height or _margin(rows[index + height - 1], page_height) is not None:
+    """Whether the row is the header of a table that reaches below the page margin."""
+    table = rows[index : index + _is_simple_table(rows, index, body_size)]
+    if all(_margin(row, page_height) is not None for row in table):
         return False
-    gap = min(item["bbox"][1] for item in rows[index + 1]) - max(
-        item["bbox"][3] for item in rows[index]
+    first, second = (
+        min(item["bbox"][1] for item in below) - max(item["bbox"][3] for item in above)
+        for above, below in pairwise(table[:3])
     )
-    return gap <= body_size * 1.8
+    # A running head stands further from the table than its rows from each other.
+    return first <= max(second, 0) * 1.5 + body_size * 0.2
 
 
 def _repeated_furniture(
@@ -749,7 +753,10 @@ def _repeated_furniture(
         for index, row in enumerate(rows):
             keys = _furniture_keys(row, size, body_size, page_index, page_count)
             margin = _margin(row, size[1])
-            if not keys or margin is None or _heads_body_table(rows, index, size[1], body_size):
+            if not keys or margin is None:
+                continue
+            # A row with a page number is no table header.
+            if len(keys) == 1 and _heads_body_table(rows, index, size[1], body_size):
                 continue
             for key, minimum in keys.items():
                 places.setdefault(key, []).append((margin[1], page_index, id(row)))

@@ -173,9 +173,15 @@ def test_margin_text_whose_number_does_not_count_pages_is_kept(tmp_path: Path) -
 def test_margin_values_that_grow_with_the_pages_are_kept(
     tmp_path: Path, texts: tuple[str, str], y: float
 ) -> None:
-    source = _convert(tmp_path, *([(60, 400, "Text", 11), (60, y, t, 11)] for t in texts)).source
-    for text in set(texts):
-        assert source.count(text) == texts.count(text)
+    body: Text = (60, 400, "Text", 11)
+    pages = (sorted([body, (60, y, text, 11)], key=lambda item: item[1]) for text in texts)
+    document = _convert(tmp_path, *pages).document
+    paragraphs = [
+        "".join(node.text for node in block.data["content"])
+        for block in document.blocks
+        if block.type == "paragraph"
+    ]
+    assert [text for text in paragraphs if text != "Text"] == list(texts)
 
 
 def test_consecutive_values_apart_from_their_label_are_kept(tmp_path: Path) -> None:
@@ -198,6 +204,7 @@ def test_consecutive_values_apart_from_their_label_are_kept(tmp_path: Path) -> N
         "Seite {n} von 3",
         "Report 2024 | p. {n}",
         "ACME {n}/3",
+        "CAD User Guide | Page {n}",
     ],
 )
 def test_page_numbers_are_page_furniture(tmp_path: Path, footer: str) -> None:
@@ -217,6 +224,36 @@ def test_running_head_with_a_page_number_at_the_line_end_is_page_furniture(tmp_p
 def test_equal_text_at_different_heights_is_kept(tmp_path: Path) -> None:
     pages = ([(60, y, "Approved", 11), (60, 400, "Text", 11)] for y in (50, 80))
     assert _convert(tmp_path, *pages).source.count("Approved") == 2
+
+
+def _grid(top: float, *rows: tuple[str, str]) -> list[Text]:
+    return [
+        (x, top + 18 * index, text, 11)
+        for index, row in enumerate(rows)
+        for x, text in zip((60, 210), row, strict=True)
+    ]
+
+
+def test_header_of_a_table_that_fills_the_page_is_kept(tmp_path: Path) -> None:
+    pages = (
+        _grid(80, ("Item", "Price"), *((f"{name}{n}", str(n)) for n in range(count)))
+        for name, count in (("Fruit", 38), ("Veg", 38), ("Other", 5))
+    )
+    source = _convert(tmp_path, *pages).source
+    assert source.startswith("|= Item |= Price |\n| Fruit0 | 0 |\n")
+    assert source.count("Item") == 1
+
+
+@pytest.mark.parametrize("right", ["Page {n}", "Confidential"])
+def test_running_head_above_an_aligned_table_is_page_furniture(tmp_path: Path, right: str) -> None:
+    pages = (
+        _grid(75, ("ACME report", right.format(n=n)))
+        + _grid(106, ("Item", "Price"), *((f"{name}{row}", str(row)) for row in range(5)))
+        for n, name in ((1, "Fruit"), (2, "Veg"))
+    )
+    source = _convert(tmp_path, *pages).source
+    assert source.startswith("|= Item |= Price |\n")
+    assert "ACME" not in source
 
 
 def test_table_header_in_the_top_margin_is_kept(tmp_path: Path) -> None:

@@ -231,7 +231,7 @@ def test_serializes_native_semantic_nodes() -> None:
     # U-069: Carve 0.2 spells a substitution as a deletion then an insertion.
     assert to_carve(document) == (
         "{=key=}{^2^}{,n,}{+add+}{-drop-}{-old-}{+new+}^[note]\n\n"
-        "::: note\n*Remember*\n\nRead this.\n:::\n"
+        '::: note "Remember"\nRead this.\n:::\n'
     )
 
 

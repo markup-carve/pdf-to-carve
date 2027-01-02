@@ -1,7 +1,8 @@
 """Text, notes, tables and references a PDF states must reach the Carve output."""
 
 import os
-from collections.abc import Callable
+from collections.abc import Callable, Sequence
+from operator import itemgetter
 from pathlib import Path
 from typing import Any
 
@@ -152,6 +153,192 @@ def test_margin_text_whose_number_does_not_count_pages_is_kept(tmp_path: Path) -
     )
     assert "Table 2" in result.source
     assert "Table 7" in result.source
+
+
+def _grid(
+    top: float, *rows: tuple[str, ...], step: float = 18, x: Sequence[float] = (60, 210)
+) -> list[Text]:
+    return [
+        (left, top + step * index, text, 11)
+        for index, row in enumerate(rows)
+        for left, text in zip(x, row, strict=True)
+    ]
+
+
+@pytest.mark.parametrize("y", [60, 780])
+@pytest.mark.parametrize(
+    ("line", "numbers", "kept"),
+    [
+        ("Total due: USD {n}", (120, 121), True),
+        ("Total due: USD {n}", (120, 120), True),
+        ("$ {n}", (120, 121), True),
+        ("Total: USD ({n}.00)", (120, 120), True),
+        ("Total: {n}.00 (USD)", (120, 120), True),
+        ("Total: {n}.00 ( USD )", (120, 120), True),
+        ("Total: {n}.00 (USD, net)", (120, 120), True),
+        ("Total: {n}.00 (USD incl. tax)", (120, 120), True),
+        ("Price per page: {n} USD", (5, 5), True),
+        ("Price per page: {n} USD", (5, 6), True),
+        ("Price per page {n} USD net", (5, 6), True),
+        ("Pages: {n} USD", (5, 6), True),
+        ("Pages: {n} USD net", (5, 6), True),
+        ("Print rates | Page: {n} USD net", (5, 6), True),
+        ("Price per page: {n} CAD net", (5, 6), True),
+        ("Pages: {n} CAD net", (5, 6), True),
+        ("Print rates | Page: {n} (CAD, net)", (5, 6), True),
+        ("Page {n} (CAD) incl. tax", (5, 6), True),
+        ("Page {n} / 50 CAD net", (1, 2), True),
+        ("Page {n} CAD", (5, 6), True),
+        ("{n} CAD net", (5, 6), True),
+        ("Page {n} EUR", (5, 6), True),
+        ("Page {n} USD 5", (1, 2), True),
+        ("Total: {n}", (120, 121), True),
+        ("Invoice {n}", (1001, 1002), True),
+        ("{n} January 2026", (1, 2), True),
+        ("Question {n}", (1, 2), True),
+        ("Step {n} of 3", (1, 2), True),
+        ("Growth: {n} %", (5, 6), True),
+        ("{n}", (-3, -2), True),
+        ("Page {n}", (1, 2), False),
+        ("Page {n}", (11, 12), False),
+        ("Page {n} of 2", (1, 2), False),
+        ("{n} / 2", (1, 2), False),
+        ("{n}", (1, 2), False),
+        ("- {n} -", (1, 2), False),
+        ("Seite {n} von 2", (1, 2), False),
+        ("Report 2024 | p. {n}", (1, 2), False),
+        ("ACME {n}/2", (1, 2), False),
+        ("CAD User Guide | Page {n}", (1, 2), False),
+        ("Page {n} (CAD User Guide)", (1, 2), False),
+        ("Page: {n} ( CAD User Guide )", (1, 2), False),
+        ("Page No. {n} CAD User Guide", (1, 2), False),
+        ("Page {n} of 2 ( CAD User Guide )", (1, 2), False),
+        ("{n} / 2 CAD User Guide", (1, 2), False),
+        ("Page {n} ( CAD/CAM User Guide )", (1, 2), False),
+        ("Page {n} CAD User Guide", (11, 12), False),
+        ("ACME | Page {n} (CAD User Guide)", (1, 2), False),
+        ("Confidential", (1, 2), False),
+        # Known limits: these amounts look like a page number before a title, or like a footer.
+        ("Page {n} CAD net", (5, 6), False),
+        ("Total: {n}", (120, 120), False),
+    ],
+)
+def test_margin_line_is_kept_unless_it_repeats_or_counts_pages(
+    tmp_path: Path, y: float, line: str, numbers: tuple[int, int], kept: bool
+) -> None:
+    lines = [line.format(n=number) for number in numbers]
+    # The drawing order decides whether a line joins the paragraph before it.
+    pages = (
+        sorted([(60, 400, "Text", 11), (60, y, text, 11)], key=itemgetter(1)) for text in lines
+    )
+    paragraphs = [
+        "".join(node.text for node in block.data["content"])
+        for block in _convert(tmp_path, *pages).document.blocks
+        if block.type == "paragraph"
+    ]
+    assert [text for text in paragraphs if text != "Text"] == (lines if kept else [])
+
+
+@pytest.mark.parametrize(
+    ("left", "numbers", "kept"),
+    [("Invoice number", (1001, 1002, 1003), True), ("ACME report", (1, 2, 3), False)],
+)
+def test_number_at_the_end_of_a_margin_line(
+    tmp_path: Path, left: str, numbers: tuple[int, ...], kept: bool
+) -> None:
+    pages = (
+        [(60, 40, left, 9), (530, 40, str(number), 9), (60, 400, "Text", 11)] for number in numbers
+    )
+    assert (left in _convert(tmp_path, *pages).source) is kept
+
+
+@pytest.mark.parametrize(("pages", "kept"), [(2, True), (3, False)])
+def test_page_number_before_a_distant_cad_title(tmp_path: Path, pages: int, kept: bool) -> None:
+    rows = (
+        [(60, 40, str(n), 9), (450, 40, "CAD User Guide", 9), (60, 400, "Text", 11)]
+        for n in range(1, pages + 1)
+    )
+    assert ("CAD" in _convert(tmp_path, *rows).source) is kept
+
+
+_HEADER = ("Item", "Price")
+
+
+def _body(name: str, top: float, *, count: int = 5, step: float = 18) -> list[Text]:
+    return _grid(top, *((f"{name}{row}", str(row)) for row in range(count)), step=step)
+
+
+def _headed(head: float, header: float, first: float, step: float, right: str) -> list[list[Text]]:
+    return [
+        _grid(head, ("ACME report", right.format(n=n)))
+        + _grid(header, _HEADER)
+        + _body(name, first, step=step)
+        for n, name in ((1, "Fruit"), (2, "Veg"))
+    ]
+
+
+@pytest.mark.parametrize("right", ["Page {n}", "Confidential"])
+@pytest.mark.parametrize(
+    ("head", "header", "first", "step"),
+    [
+        (75, 106, 124, 18),
+        (82, 106, 124, 18),
+        (75, 108, 134, 26),
+        (80, 106, 120, 20),
+        (72, 106, 136, 18),
+        (40, 106, 124, 18),
+    ],
+)
+def test_running_head_does_not_become_the_header_of_a_table(
+    tmp_path: Path, head: float, header: float, first: float, step: float, right: str
+) -> None:
+    source = _convert(tmp_path, *_headed(head, header, first, step, right)).source
+    assert source.startswith("|= Item |= Price |\n| Fruit0 | 0 |\n")
+    assert "ACME" not in source
+
+
+def test_letterhead_in_columns_does_not_become_a_table(tmp_path: Path) -> None:
+    pages = (
+        [
+            *_grid(30, ("ACME Ltd", "Phone 555"), (town, fax), ("Town", f"Page {n}")),
+            (60, 300, "Text", 11),
+        ]
+        for n, town, fax in ((1, "North", "Fax 556"), (2, "South", "Fax 557"))
+    )
+    source = _convert(tmp_path, *pages).source
+    assert "|" not in source
+    assert "ACME" not in source
+
+
+@pytest.mark.parametrize(
+    "pages",
+    [
+        pytest.param([_grid(80, _HEADER) + _body(n, 108, step=28) for n in "AB"], id="wide rows"),
+        pytest.param([_grid(72, _HEADER) + _body(n, 98) for n in "AB"], id="header set off"),
+        pytest.param([_grid(80, _HEADER) + _body(n, 98, count=38) for n in "AB"], id="full page"),
+        pytest.param(
+            [_grid(72, _HEADER) + _body("A", 90), [*_grid(72, _HEADER), (60, 110, "Notes", 11)]],
+            id="section label",
+        ),
+        pytest.param(
+            [
+                [
+                    *_grid(72, _HEADER),
+                    (60, 90, "A description up to here", 11),
+                    (229, 90, "5", 11),
+                    *_body(n, 108),
+                ]
+                for n in "AB"
+            ],
+            id="right-aligned cells",
+        ),
+    ],
+)
+def test_repeated_table_header_in_the_top_margin_is_left_out(
+    tmp_path: Path, pages: list[list[Text]]
+) -> None:
+    """A known limit: nothing certain tells such a header from a running head."""
+    assert "Price" not in _convert(tmp_path, *pages).source
 
 
 def test_tables_with_different_captions_stay_separate(tmp_path: Path) -> None:

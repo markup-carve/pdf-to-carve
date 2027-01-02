@@ -16,6 +16,8 @@ _NOTE_REFERENCE = re.compile(r"\[\^")
 _EXTENSION = re.compile(r":(?=[A-Za-z][\w-]*\[)")
 # A run of dashes, an ellipsis, `+-` or `!=` is a typographic sign unless escaped.
 _SMART_RUN = re.compile(r"-(?=-)|(?<=-)-|\.(?=\.\.)|\+(?=-)|!(?==)")
+# A mention opens only behind a character that is no letter or digit.
+_MENTION = re.compile(r"(?<![^\W_])@(?=[0-9_.-]*[A-Za-z])")
 _JOINS = {
     "link": re.compile(r"(?:[!^\]]|:[A-Za-z][\w-]*)$"),
     "code": re.compile(r"[$!]$"),
@@ -53,6 +55,7 @@ def _escape(text: str, *, bracketed: bool = False) -> str:
         if escaped.startswith("^"):
             escaped = "\\" + escaped
     escaped = _SMART_RUN.sub(r"\\\g<0>", _EXTENSION.sub(r"\\:", escaped))
+    escaped = _MENTION.sub(r"\\@", escaped).replace("(tm)", r"\(tm)")
     return escaped.replace("%%", r"\%%")
 
 
@@ -286,6 +289,27 @@ def _frontmatter(doc: Document) -> str:
     return "\n".join(lines)
 
 
+def _holds_quoted_code(nodes: tuple[Inline, ...]) -> bool:
+    return any(
+        (node.type in {"code", "math"} and '"' in node.text)
+        or _holds_quoted_code(node.children)
+        or _holds_quoted_code(node.replacement)
+        for node in nodes
+    )
+
+
+def _admonition(data: dict[str, Any]) -> str:
+    opener, title = f"::: {data['kind']}", _inline(data.get("title", ()))
+    body = _escape_block_start(_inline(data["content"]))
+    if not title.strip():
+        return f"{opener}\n{body}\n:::"
+    if _holds_quoted_code(data["title"]):
+        # A quote inside code ends the quoted title, and code takes no escape.
+        return f"{opener}\n*{title}*\n\n{body}\n:::"
+    title = title.replace('"', '\\"')
+    return f'{opener} "{title}"\n{body}\n:::'
+
+
 def _block(block: Block) -> str:
     d = block.data
     if block.type == "heading":
@@ -353,8 +377,7 @@ def _block(block: Block) -> str:
             result += f"\n^ {_inline(d['caption'])}"
         return result
     if block.type == "admonition":
-        title = f"*{_inline(d['title'])}*\n\n" if "title" in d else ""
-        return f"::: {d['kind']}\n{title}{_escape_block_start(_inline(d['content']))}\n:::"
+        return _admonition(d)
     if block.type == "thematic_break":
         return "***"
     if block.type == "page_break":

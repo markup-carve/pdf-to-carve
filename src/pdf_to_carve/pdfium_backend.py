@@ -636,38 +636,122 @@ def _visual_rows(items: list[dict[str, Any]], body_size: float) -> list[list[dic
     return rows
 
 
+_LABEL = (
+    r"\b(?:pages?|pg|p|seite|página|pagina|pág|pag|side|sida|strona)\b\.?\s*:?\s*"
+    r"(?:(?:no|nr)\.?\s*)?"
+)
+_TOTAL = r"\s*(?:/|\b(?:of|von|de|di|af|av|sur|van|z)\b)\s*"
+_PAGE_LABEL = re.compile(rf"{_LABEL}(\d+)\b(?![.,]\d)")
+_PAGE_OF_TOTAL = re.compile(rf"(?<![\w.,/])(\d+){_TOTAL}(\d+)\b(?![.,/]\d)")
+_LONE_PAGE_NUMBER = re.compile(r"(?:\d+|([-|\u2013\u2014\u00b7\u2022])\s*\d+\s*\1)")
+_CURRENCY = (
+    r"(?:[$\u00a3\u00a5\u20ac\u20b9]"
+    r"|\b(?:usd|eur|gbp|chf|jpy|cny|inr|cad|aud|nzd|sek|nok|dkk|pln|czk|huf|brl)\b)"
+)
+_MONEY = re.compile(
+    rf"{_CURRENCY}\s*:?\s*[-+]?\s*\(?\s*[-+]?\d|\d(?:[.,]-)?\s*\)?\s*(?:\(\s*)?{_CURRENCY}"
+)
+# The one currency code that also starts titles: "Page 3 (CAD User Guide)".
+_PAGE_BEFORE_CAD = re.compile(
+    rf"(?:^|[|\u00b7\u2022]\s*)(?!pages)(?:{_LABEL})?(\d+)(?:{_TOTAL}(\d+))?"
+    r"(?=\s*\(?\s*cad(?:/\w+)?\s+[^\W\d])"
+)
+
+
+def _margin(row: list[dict[str, Any]], page_height: float) -> str | None:
+    """Return the page margin a row stands in."""
+    if min(item["bbox"][1] for item in row) <= page_height * 0.12:
+        return "top"
+    if max(item["bbox"][3] for item in row) >= page_height * 0.88:
+        return "bottom"
+    return None
+
+
+def _page_number_spans(
+    parts: list[tuple[str, dict[str, Any]]], text: str, page_width: float, page_count: int
+) -> dict[tuple[int, int], int]:
+    """Return where a row states its page number, and on how many pages it must do so.
+
+    A number that only happens to grow with the pages, such as an amount, an invoice
+    number or a chapter, is content.
+    """
+    spans = {match.span(1): 2 for match in _PAGE_LABEL.finditer(text)}
+    for match in _PAGE_OF_TOTAL.finditer(text):
+        if match.group() == text or int(match.group(2)) == page_count:
+            spans[match.span(1)] = 2
+    if _LONE_PAGE_NUMBER.fullmatch(text) and (match := re.search(r"\d+", text)):
+        spans[match.span()] = 2
+    if len(parts) > 1:
+        # A running head has its page number alone at the other end of the line.
+        ends = (
+            (parts[0], parts[1][1]["bbox"][0] - parts[0][1]["bbox"][2], 0),
+            (
+                parts[-1],
+                parts[-1][1]["bbox"][0] - parts[-2][1]["bbox"][2],
+                len(text) - len(parts[-1][0]),
+            ),
+        )
+        for (number, _), gap, start in ends:
+            if (
+                re.fullmatch(r"[0-9]{1,9}", number)
+                and int(number) <= page_count
+                and gap >= page_width * 0.2
+            ):
+                spans.setdefault((start, start + len(number)), 3)
+    return spans
+
+
 def _furniture_keys(
-    row: list[dict[str, Any]], page_height: float, body_size: float, page_index: int
-) -> set[str]:
-    """Return the texts a margin row may repeat as, one per number that could count pages."""
-    top = min(item["bbox"][1] for item in row)
-    bottom = max(item["bbox"][3] for item in row)
-    if top > page_height * 0.12 and bottom < page_height * 0.88:
-        return set()
-    text = " ".join(item["text"].strip() for item in row if item["text"].strip()).casefold()
-    if not text:
-        return set()
-    region = "top" if top <= page_height * 0.12 else "bottom"
-    keys = {f"{region}:{text}"}
+    row: list[dict[str, Any]],
+    page_size: tuple[float, float],
+    body_size: float,
+    page_index: int,
+    page_count: int,
+) -> dict[str, int]:
+    """Return the texts a margin row may repeat as, each with the pages it must stand on."""
+    region = _margin(row, page_size[1])
+    parts = [(item["text"].strip().casefold(), item) for item in row if item["text"].strip()]
+    if region is None or not parts:
+        return {}
+    text = " ".join(part for part, _ in parts)
+    spans = _page_number_spans(parts, text, page_size[0], page_count)
+    keys = {f"{region}:{text}": 2}
+    if _MONEY.search(text):
+        page = _PAGE_BEFORE_CAD.search(text)
+        if (
+            not page
+            or page.span(1) not in spans
+            or (page[2] and int(page[2]) != page_count)
+            or _MONEY.search(text[: page.start(1)] + "#" + text[page.end() :])
+        ):
+            return {}
+        spans = {page.span(1): spans[page.span(1)]}
+        keys = {}
     heading_sized = max(item["size"] for item in row) >= body_size * 1.3
     if heading_sized and not re.fullmatch(r"\W*(?:page\s+)?\d+(?:\s*(?:of|/)\s*\d+)?\W*", text):
         return keys
     # A page number keeps its distance to the page it stands on; other numbers do not.
-    for match in re.finditer(r"\b\d+\b", text):
-        offset = int(match.group()) - page_index
-        keys.add(f"{region}:{text[: match.start()]}<page{offset:+d}>{text[match.end() :]}")
+    for (start, end), minimum in spans.items():
+        offset = int(text[start:end]) - page_index
+        keys[f"{region}:{text[:start]}<page{offset:+d}>{text[end:]}"] = minimum
     return keys
 
 
 def _repeated_furniture(
-    rows_by_page: list[list[list[dict[str, Any]]]], page_heights: list[float], body_size: float
+    rows_by_page: list[list[list[dict[str, Any]]]],
+    page_sizes: list[tuple[float, float]],
+    body_size: float,
+    page_count: int,
 ) -> set[str]:
     pages_by_key: dict[str, set[int]] = {}
+    minimums: dict[str, int] = {}
     for page_index, rows in enumerate(rows_by_page):
         for row in rows:
-            for key in _furniture_keys(row, page_heights[page_index], body_size, page_index):
+            keys = _furniture_keys(row, page_sizes[page_index], body_size, page_index, page_count)
+            for key, minimum in keys.items():
                 pages_by_key.setdefault(key, set()).add(page_index)
-    return {key for key, pages in pages_by_key.items() if len(pages) >= 2}
+                minimums[key] = minimum
+    return {key for key, pages in pages_by_key.items() if len(pages) >= minimums[key]}
 
 
 _FOOTNOTE_DEFINITION = re.compile(r"^(\d{1,3})[.)]?\s+(.{3,})$")
@@ -1484,7 +1568,8 @@ def extract_text_pdf(
         places_by_page = [_Places(page) for page in objects]
         paths_by_page = [_page_paths(document[number]) for number in pages]
         page_heights = [document[number].get_height() for number in pages]
-        repeated_furniture = _repeated_furniture(all_rows, page_heights, body_size)
+        page_sizes = [document[number].get_size() for number in pages]
+        repeated_furniture = _repeated_furniture(all_rows, page_sizes, body_size, len(document))
         referenced_footnotes = {label for page in objects for label in _footnote_references(page)}
         page_footnotes = [
             _footnote_definitions(rows, page_heights[index], body_size, referenced_footnotes)
@@ -1577,8 +1662,10 @@ def extract_text_pdf(
                     if figure_index not in emitted_figures and region["bbox"][3] < row_top:
                         blocks.append(region["block"])
                         emitted_figures.add(figure_index)
-                if repeated_furniture & _furniture_keys(
-                    row, page_heights[page_index], body_size, page_index
+                if repeated_furniture & set(
+                    _furniture_keys(
+                        row, page_sizes[page_index], body_size, page_index, len(document)
+                    )
                 ):
                     index += 1
                     continue

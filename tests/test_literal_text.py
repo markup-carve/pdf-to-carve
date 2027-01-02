@@ -41,6 +41,10 @@ def _code_value(source: str) -> str:
         ":kbd[x]",
         "^[a",
         ". x",
+        "Contact @support about (tm).",
+        "(@a.b) _@c @@d \\@e",
+        "user@example.com @3 é@f",
+        "((tm)) (TM) (c)",
     ],
 )
 def test_literal_paragraph_keeps_its_characters(value: str) -> None:
@@ -120,3 +124,26 @@ def test_cell_merging_both_ways_keeps_its_columns_and_says_so() -> None:
     message = "row 1 merges 2 columns and 2 rows; only the column merge is kept"
     assert result.warnings == (f"block 0: {message}",)
     assert [item.code for item in result.report.diagnostics] == ["table-row-merge-lost"]
+
+
+@pytest.mark.parametrize("title", ['Say "hi" \\ now', "a %% b", "[x](y) @me (tm)", "*a* {b}"])
+def test_an_admonition_title_stands_on_its_opener(title: str) -> None:
+    title_nodes = [_text(title)]
+    source = _write(
+        {"type": "admonition", "kind": "note", "title": title_nodes, "content": [_text("Due.")]}
+    )
+    assert source.startswith('::: note "')
+    tree = carve.parse(source)["tree"]["children"][0]
+    assert "".join(node["value"] for node in tree["title"]) == title
+    assert 'aria-labelledby="adm-1"' in carve.to_html(source)
+
+
+def test_an_admonition_title_with_a_quote_in_code_stays_in_the_body() -> None:
+    title = [{"type": "code", "text": 'a"b'}]
+    block = {"type": "admonition", "kind": "note", "title": title, "content": [_text("Due.")]}
+    assert _write(block) == '::: note\n*`a"b`*\n\nDue.\n:::\n'
+
+
+def test_an_empty_admonition_title_is_left_out() -> None:
+    block = {"type": "admonition", "kind": "note", "title": [], "content": [_text("Due.")]}
+    assert _write(block) == "::: note\nDue.\n:::\n"

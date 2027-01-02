@@ -636,14 +636,13 @@ def _visual_rows(items: list[dict[str, Any]], body_size: float) -> list[list[dic
     return rows
 
 
-_LABELED_NUMBER = (
+_LABEL = (
     r"\b(?:pages?|pg|p|seite|página|pagina|pág|pag|side|sida|strona)\b\.?\s*:?\s*"
-    r"(?:(?:no|nr)\.?\s*)?(\d+)\b(?![.,]\d)"
+    r"(?:(?:no|nr)\.?\s*)?"
 )
-_PAGE_LABEL = re.compile(_LABELED_NUMBER)
-_PAGE_OF_TOTAL = re.compile(
-    r"(?<![\w.,/])(\d+)\s*(?:/|\b(?:of|von|de|di|af|av|sur|van|z)\b)\s*(\d+)\b(?![.,/]\d)"
-)
+_TOTAL = r"\s*(?:/|\b(?:of|von|de|di|af|av|sur|van|z)\b)\s*"
+_PAGE_LABEL = re.compile(rf"{_LABEL}(\d+)\b(?![.,]\d)")
+_PAGE_OF_TOTAL = re.compile(rf"(?<![\w.,/])(\d+){_TOTAL}(\d+)\b(?![.,/]\d)")
 _LONE_PAGE_NUMBER = re.compile(r"(?:\d+|([-|\u2013\u2014\u00b7\u2022])\s*\d+\s*\1)")
 _CURRENCY = (
     r"(?:[$\u00a3\u00a5\u20ac\u20b9]"
@@ -652,9 +651,9 @@ _CURRENCY = (
 _MONEY = re.compile(
     rf"{_CURRENCY}\s*:?\s*[-+]?\s*\(?\s*[-+]?\d|\d(?:[.,]-)?\s*\)?\s*(?:\(\s*)?{_CURRENCY}"
 )
-# A title may start with a word that is also a currency code: "Page 3 (CAD User Guide)".
-_PAGE_BEFORE_TITLE = re.compile(
-    rf"(?:^|[|\u00b7\u2022]\s*)(?!pages){_LABELED_NUMBER}(?=\s*\(?\s*[a-z]{{3}}\s+\w)"
+# The one currency code that also starts titles: "Page 3 (CAD User Guide)".
+_PAGE_BEFORE_CAD = re.compile(
+    rf"(?:^|[|\u00b7\u2022]\s*)(?:{_LABEL})?(\d+)(?:{_TOTAL}\d+)?(?=\s*\(?\s*cad\b\W*\w)"
 )
 
 
@@ -717,10 +716,14 @@ def _furniture_keys(
     spans = _page_number_spans(parts, text, page_size[0], page_count)
     keys = {f"{region}:{text}": 2}
     if _MONEY.search(text):
-        title = _PAGE_BEFORE_TITLE.search(text)
-        if not title or _MONEY.search(text[: title.start(1)] + "#" + text[title.end(1) :]):
+        page = _PAGE_BEFORE_CAD.search(text)
+        if (
+            not page
+            or page.span(1) not in spans
+            or _MONEY.search(text[: page.start(1)] + "#" + text[page.end() :])
+        ):
             return {}
-        spans = {title.span(1): 2}
+        spans = {page.span(1): 2}
         keys = {}
     heading_sized = max(item["size"] for item in row) >= body_size * 1.3
     if heading_sized and not re.fullmatch(r"\W*(?:page\s+)?\d+(?:\s*(?:of|/)\s*\d+)?\W*", text):

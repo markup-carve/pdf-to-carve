@@ -159,6 +159,8 @@ def test_margin_text_whose_number_does_not_count_pages_is_kept(tmp_path: Path) -
     [
         ("Total due: USD 120", "Total due: USD 121"),
         ("Total due: USD 120", "Total due: USD 120"),
+        ("Total: USD (120.00)", "Total: USD (120.00)"),
+        ("Total: 120.00 (USD)", "Total: 120.00 (USD)"),
         ("Total: 120", "Total: 121"),
         ("$ 120", "$ 121"),
         ("Invoice 1001", "Invoice 1002"),
@@ -226,9 +228,9 @@ def test_equal_text_at_different_heights_is_kept(tmp_path: Path) -> None:
     assert _convert(tmp_path, *pages).source.count("Approved") == 2
 
 
-def _grid(top: float, *rows: tuple[str, str]) -> list[Text]:
+def _grid(top: float, *rows: tuple[str, str], step: float = 18) -> list[Text]:
     return [
-        (x, top + 18 * index, text, 11)
+        (x, top + step * index, text, 11)
         for index, row in enumerate(rows)
         for x, text in zip((60, 210), row, strict=True)
     ]
@@ -244,11 +246,49 @@ def test_header_of_a_table_that_fills_the_page_is_kept(tmp_path: Path) -> None:
     assert source.count("Item") == 1
 
 
-@pytest.mark.parametrize("right", ["Page {n}", "Confidential"])
-def test_running_head_above_an_aligned_table_is_page_furniture(tmp_path: Path, right: str) -> None:
+def test_table_header_with_numbers_in_the_top_margin_is_kept(tmp_path: Path) -> None:
     pages = (
-        _grid(75, ("ACME report", right.format(n=n)))
-        + _grid(106, ("Item", "Price"), *((f"{name}{row}", str(row)) for row in range(5)))
+        [
+            (x, 80 + 18 * index, text, 11)
+            for index, row in enumerate(
+                [("Week", "1", "2"), *((f"{name}{n}", "5", "6") for n in range(4))]
+            )
+            for x, text in zip((60, 270, 440), row, strict=True)
+        ]
+        for name in ("Fruit", "Veg", "Other")
+    )
+    assert _convert(tmp_path, *pages).source.startswith("|= Week |= 1 |= 2 |\n| Fruit0 | 5 | 6 |\n")
+
+
+def test_table_header_above_lowercase_rows_is_kept(tmp_path: Path) -> None:
+    pages = (
+        [
+            (x, 94 + 14 * index, text, 11)
+            for index, row in enumerate([("Item", "Status"), (a, "open"), (b, "Closed")])
+            for x, text in zip((60, 210), row, strict=True)
+        ]
+        for a, b in (("grape", "Apple"), ("orange", "Fig"))
+    )
+    assert _convert(tmp_path, *pages).source.startswith("|= Item |= Status |\n| grape | open |\n")
+
+
+@pytest.mark.parametrize(
+    ("right", "head", "top", "step"),
+    [
+        ("Page {n}", 75, 106, 18),
+        ("Page {n}", 82, 106, 18),
+        ("Confidential", 75, 106, 18),
+        ("Confidential", 75, 108, 26),
+    ],
+)
+def test_running_head_above_an_aligned_table_is_page_furniture(
+    tmp_path: Path, right: str, head: float, top: float, step: float
+) -> None:
+    pages = (
+        _grid(head, ("ACME report", right.format(n=n)))
+        + _grid(
+            top, ("Item", "Price"), *((f"{name}{row}", str(row)) for row in range(5)), step=step
+        )
         for n, name in ((1, "Fruit"), (2, "Veg"))
     )
     source = _convert(tmp_path, *pages).source

@@ -649,7 +649,9 @@ _CURRENCY = (
     r"(?:[$\u00a3\u00a5\u20ac\u20b9]"
     r"|\b(?:usd|eur|gbp|chf|jpy|cny|inr|cad|aud|nzd|sek|nok|dkk|pln|czk|huf|brl)\b)"
 )
-_MONEY = re.compile(rf"{_CURRENCY}\s*[-+]?\d|\d\s*{_CURRENCY}")
+_MONEY = re.compile(
+    rf"{_CURRENCY}\s*:?\s*[-+]?\s*\(?\s*[-+]?\d|\d(?:[.,]-)?\s*\)?\s*\(?{_CURRENCY}"
+)
 
 
 def _margin(row: list[dict[str, Any]], page_height: float) -> tuple[str, float] | None:
@@ -731,12 +733,14 @@ def _heads_body_table(
     table = rows[index : index + _is_simple_table(rows, index, body_size)]
     if all(_margin(row, page_height) is not None for row in table):
         return False
-    first, second = (
-        min(item["bbox"][1] for item in below) - max(item["bbox"][3] for item in above)
-        for above, below in pairwise(table[:3])
-    )
+    gap = min(item["bbox"][1] for item in table[1]) - max(item["bbox"][3] for item in table[0])
+    centers = [
+        (min(item["bbox"][1] for item in row) + max(item["bbox"][3] for item in row)) / 2
+        for row in table
+    ]
+    header, *body = (below - above for above, below in pairwise(centers))
     # A running head stands further from the table than its rows from each other.
-    return first <= max(second, 0) * 1.5 + body_size * 0.2
+    return gap <= body_size * 1.8 and header <= statistics.median(body) * 1.4
 
 
 def _repeated_furniture(
@@ -755,9 +759,9 @@ def _repeated_furniture(
             margin = _margin(row, size[1])
             if not keys or margin is None:
                 continue
-            # A row with a page number is no table header.
-            if len(keys) == 1 and _heads_body_table(rows, index, size[1], body_size):
-                continue
+            if _heads_body_table(rows, index, size[1], body_size):
+                # The first key, the text as it stands, may also be a repeated table header.
+                keys = dict(list(keys.items())[1:])
             for key, minimum in keys.items():
                 places.setdefault(key, []).append((margin[1], page_index, id(row)))
                 minimums[key] = minimum

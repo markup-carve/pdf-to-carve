@@ -205,9 +205,10 @@ escaping. The contract can evolve by adding a new version.
   strong two- and three-column layouts, explicit captions, internal page links,
   rotated text, multiline numeric superscript footnotes, reused raster assets,
   and repeated multi-page table continuations are handled conservatively. Text in
-  a page margin is left out only where it repeats at the same height on several
-  pages. It may differ in a page number (`Page 3`, `3 / 12`, a `3` that stands
-  alone), but not in another number, and a line with a currency is kept. It does
+  a page margin is left out where it repeats on several pages. It may differ in a
+  page number (`Page 3`, `3 / 12`, a `3` that stands alone), but not in another
+  number, and a line with an amount of money is kept. A repeated table header in
+  the top margin is left out as well. It does
   not invent code indentation (it keeps leading spaces that the PDF holds in the
   same text object as the code line), reconstruct arbitrary diagram semantics, or
   guess ambiguous unbordered table spans. Bordered spans are recovered only when

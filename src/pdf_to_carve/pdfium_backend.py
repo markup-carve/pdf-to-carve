@@ -636,8 +636,11 @@ def _visual_rows(items: list[dict[str, Any]], body_size: float) -> list[list[dic
     return rows
 
 
-_PAGE_WORD = r"(?:pages?|pg|p|seite|página|pagina|pág|pag|side|sida|strona)"
-_PAGE_LABEL = re.compile(rf"\b{_PAGE_WORD}\b\.?\s*:?\s*(?:(?:no|nr)\.?\s*)?(\d+)\b(?![.,]\d)")
+_LABELED_NUMBER = (
+    r"\b(?:pages?|pg|p|seite|página|pagina|pág|pag|side|sida|strona)\b\.?\s*:?\s*"
+    r"(?:(?:no|nr)\.?\s*)?(\d+)\b(?![.,]\d)"
+)
+_PAGE_LABEL = re.compile(_LABELED_NUMBER)
 _PAGE_OF_TOTAL = re.compile(
     r"(?<![\w.,/])(\d+)\s*(?:/|\b(?:of|von|de|di|af|av|sur|van|z)\b)\s*(\d+)\b(?![.,/]\d)"
 )
@@ -647,11 +650,11 @@ _CURRENCY = (
     r"|\b(?:usd|eur|gbp|chf|jpy|cny|inr|cad|aud|nzd|sek|nok|dkk|pln|czk|huf|brl)\b)"
 )
 _MONEY = re.compile(
-    rf"{_CURRENCY}\s*:?\s*[-+]?\s*\(?\s*[-+]?\d|\d(?:[.,]-)?\s*\)?\s*\(?{_CURRENCY}"
+    rf"{_CURRENCY}\s*:?\s*[-+]?\s*\(?\s*[-+]?\d|\d(?:[.,]-)?\s*\)?\s*(?:\(\s*)?{_CURRENCY}"
 )
 # A title may start with a word that is also a currency code: "Page 3 (CAD User Guide)".
 _PAGE_BEFORE_TITLE = re.compile(
-    rf"(?:^|[|\u00b7\u2022]\s*){_PAGE_WORD}\.?\s+(\d+)(?=\s*\(?[a-z]{{3}}\s+\w)"
+    rf"(?:^|[|\u00b7\u2022]\s*)(?!pages){_LABELED_NUMBER}(?=\s*\(?\s*[a-z]{{3}}\s+\w)"
 )
 
 

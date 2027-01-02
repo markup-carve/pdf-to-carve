@@ -636,38 +636,136 @@ def _visual_rows(items: list[dict[str, Any]], body_size: float) -> list[list[dic
     return rows
 
 
-def _furniture_keys(
-    row: list[dict[str, Any]], page_height: float, body_size: float, page_index: int
-) -> set[str]:
-    """Return the texts a margin row may repeat as, one per number that could count pages."""
+_PAGE_LABEL = re.compile(
+    r"\b(?:pages?|pg|p|seite|página|pagina|pág|pag|side|sida|strona)\b\.?\s*:?\s*"
+    r"(?:(?:no|nr)\.?\s*)?(\d+)\b(?![.,]\d)"
+)
+_PAGE_OF_TOTAL = re.compile(
+    r"(?<![\w.,/])(\d+)\s*(?:/|\b(?:of|von|de|di|af|av|sur|van|z)\b)\s*(\d+)\b(?![.,/]\d)"
+)
+_LONE_PAGE_NUMBER = re.compile(r"(?:\d+|([-|\u2013\u2014\u00b7\u2022])\s*\d+\s*\1)")
+_MONEY = re.compile(
+    r"[$\u00a3\u00a5\u20ac\u20b9]\s*\d|\d\s*[$\u00a3\u00a5\u20ac\u20b9]"
+    r"|\b(?:usd|eur|gbp|chf|jpy|cny|inr|cad|aud|nzd|sek|nok|dkk|pln|czk|huf|brl)\b"
+)
+
+
+def _margin(row: list[dict[str, Any]], page_height: float) -> tuple[str, float] | None:
+    """Return the margin a row stands in and its distance to that page edge."""
     top = min(item["bbox"][1] for item in row)
     bottom = max(item["bbox"][3] for item in row)
-    if top > page_height * 0.12 and bottom < page_height * 0.88:
-        return set()
-    text = " ".join(item["text"].strip() for item in row if item["text"].strip()).casefold()
-    if not text:
-        return set()
-    region = "top" if top <= page_height * 0.12 else "bottom"
-    keys = {f"{region}:{text}"}
+    if top <= page_height * 0.12:
+        return "top", top
+    if bottom >= page_height * 0.88:
+        return "bottom", page_height - bottom
+    return None
+
+
+def _page_number_spans(
+    parts: list[tuple[str, dict[str, Any]]], text: str, page_width: float, page_count: int
+) -> dict[tuple[int, int], int]:
+    """Return where a row states its page number, and on how many pages it must do so.
+
+    A number that only happens to grow with the pages, such as an amount, an invoice
+    number or a chapter, is content.
+    """
+    spans = {match.span(1): 2 for match in _PAGE_LABEL.finditer(text)}
+    for match in _PAGE_OF_TOTAL.finditer(text):
+        if match.group() == text or int(match.group(2)) == page_count:
+            spans[match.span(1)] = 2
+    if _LONE_PAGE_NUMBER.fullmatch(text) and (match := re.search(r"\d+", text)):
+        spans[match.span()] = 2
+    if len(parts) > 1:
+        # A running head has its page number alone at the other end of the line.
+        ends = (
+            (parts[0], parts[1][1]["bbox"][0] - parts[0][1]["bbox"][2], 0),
+            (
+                parts[-1],
+                parts[-1][1]["bbox"][0] - parts[-2][1]["bbox"][2],
+                len(text) - len(parts[-1][0]),
+            ),
+        )
+        for (number, _), gap, start in ends:
+            if (
+                re.fullmatch(r"[0-9]{1,9}", number)
+                and int(number) <= page_count
+                and gap >= page_width * 0.2
+            ):
+                spans.setdefault((start, start + len(number)), 3)
+    return spans
+
+
+def _furniture_keys(
+    row: list[dict[str, Any]],
+    page_size: tuple[float, float],
+    body_size: float,
+    page_index: int,
+    page_count: int,
+) -> dict[str, int]:
+    """Return the texts a margin row may repeat as, each with the pages it must stand on."""
+    margin = _margin(row, page_size[1])
+    parts = [(item["text"].strip().casefold(), item) for item in row if item["text"].strip()]
+    if margin is None or not parts:
+        return {}
+    text = " ".join(part for part, _ in parts)
+    if _MONEY.search(text):
+        return {}
+    region = margin[0]
+    keys = {f"{region}:{text}": 2}
     heading_sized = max(item["size"] for item in row) >= body_size * 1.3
     if heading_sized and not re.fullmatch(r"\W*(?:page\s+)?\d+(?:\s*(?:of|/)\s*\d+)?\W*", text):
         return keys
     # A page number keeps its distance to the page it stands on; other numbers do not.
-    for match in re.finditer(r"\b\d+\b", text):
-        offset = int(match.group()) - page_index
-        keys.add(f"{region}:{text[: match.start()]}<page{offset:+d}>{text[match.end() :]}")
+    for (start, end), minimum in _page_number_spans(parts, text, page_size[0], page_count).items():
+        offset = int(text[start:end]) - page_index
+        keys[f"{region}:{text[:start]}<page{offset:+d}>{text[end:]}"] = minimum
     return keys
 
 
+def _heads_body_table(
+    rows: list[list[dict[str, Any]]], index: int, page_height: float, body_size: float
+) -> bool:
+    """Whether the row is the header of a table that continues below the page margin."""
+    height = _is_simple_table(rows, index, body_size)
+    if not height or _margin(rows[index + height - 1], page_height) is not None:
+        return False
+    gap = min(item["bbox"][1] for item in rows[index + 1]) - max(
+        item["bbox"][3] for item in rows[index]
+    )
+    return gap <= body_size * 1.8
+
+
 def _repeated_furniture(
-    rows_by_page: list[list[list[dict[str, Any]]]], page_heights: list[float], body_size: float
-) -> set[str]:
-    pages_by_key: dict[str, set[int]] = {}
+    rows_by_page: list[list[list[dict[str, Any]]]],
+    page_sizes: list[tuple[float, float]],
+    body_size: float,
+    page_count: int,
+) -> set[int]:
+    """Return the ids of the margin rows that repeat at the same place on several pages."""
+    places: dict[str, list[tuple[float, int, int]]] = {}
+    minimums: dict[str, int] = {}
     for page_index, rows in enumerate(rows_by_page):
-        for row in rows:
-            for key in _furniture_keys(row, page_heights[page_index], body_size, page_index):
-                pages_by_key.setdefault(key, set()).add(page_index)
-    return {key for key, pages in pages_by_key.items() if len(pages) >= 2}
+        size = page_sizes[page_index]
+        for index, row in enumerate(rows):
+            keys = _furniture_keys(row, size, body_size, page_index, page_count)
+            margin = _margin(row, size[1])
+            if not keys or margin is None or _heads_body_table(rows, index, size[1], body_size):
+                continue
+            for key, minimum in keys.items():
+                places.setdefault(key, []).append((margin[1], page_index, id(row)))
+                minimums[key] = minimum
+    furniture: set[int] = set()
+    for key, found in places.items():
+        found.sort()
+        group: list[tuple[float, int, int]] = []
+        for place in [*found, None]:
+            if place is not None and (not group or place[0] - group[-1][0] <= body_size * 0.3):
+                group.append(place)
+                continue
+            if len({page for _, page, _ in group}) >= minimums[key]:
+                furniture.update(row for _, _, row in group)
+            group = [place] if place is not None else []
+    return furniture
 
 
 _FOOTNOTE_DEFINITION = re.compile(r"^(\d{1,3})[.)]?\s+(.{3,})$")
@@ -1484,7 +1582,8 @@ def extract_text_pdf(
         places_by_page = [_Places(page) for page in objects]
         paths_by_page = [_page_paths(document[number]) for number in pages]
         page_heights = [document[number].get_height() for number in pages]
-        repeated_furniture = _repeated_furniture(all_rows, page_heights, body_size)
+        page_sizes = [document[number].get_size() for number in pages]
+        repeated_furniture = _repeated_furniture(all_rows, page_sizes, body_size, len(document))
         referenced_footnotes = {label for page in objects for label in _footnote_references(page)}
         page_footnotes = [
             _footnote_definitions(rows, page_heights[index], body_size, referenced_footnotes)
@@ -1577,9 +1676,7 @@ def extract_text_pdf(
                     if figure_index not in emitted_figures and region["bbox"][3] < row_top:
                         blocks.append(region["block"])
                         emitted_figures.add(figure_index)
-                if repeated_furniture & _furniture_keys(
-                    row, page_heights[page_index], body_size, page_index
-                ):
+                if id(row) in repeated_furniture:
                     index += 1
                     continue
                 figure = next(

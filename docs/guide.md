@@ -204,7 +204,10 @@ escaping. The contract can evolve by adding a new version.
   places embedded raster figures. Repeated headers, footers and page numbers,
   strong two- and three-column layouts, explicit captions, internal page links,
   rotated text, multiline numeric superscript footnotes, reused raster assets,
-  and repeated multi-page table continuations are handled conservatively. It does
+  and repeated multi-page table continuations are handled conservatively. Text in
+  a page margin is left out only where it repeats at the same height on several
+  pages. It may differ in a page number (`Page 3`, `3 / 12`, a `3` that stands
+  alone), but not in another number, and a line with a currency is kept. It does
   not invent code indentation (it keeps leading spaces that the PDF holds in the
   same text object as the code line), reconstruct arbitrary diagram semantics, or
   guess ambiguous unbordered table spans. Bordered spans are recovered only when

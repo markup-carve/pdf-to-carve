@@ -9,8 +9,6 @@ lang: "en"
 
 {-Internal date: Tuesday. -}{+Public date: Thursday.+}
 
-::: warning
-*Reviewer note*
-
+::: warning "Reviewer note"
 Confirm legal approval before publishing. Keep both revisions in the audit trail.
 :::

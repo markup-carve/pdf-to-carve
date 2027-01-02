@@ -154,6 +154,85 @@ def test_margin_text_whose_number_does_not_count_pages_is_kept(tmp_path: Path) -
     assert "Table 7" in result.source
 
 
+@pytest.mark.parametrize(
+    "texts",
+    [
+        ("Total due: USD 120", "Total due: USD 121"),
+        ("Total due: USD 120", "Total due: USD 120"),
+        ("Total: 120", "Total: 121"),
+        ("$ 120", "$ 121"),
+        ("Invoice 1001", "Invoice 1002"),
+        ("1 January 2026", "2 January 2026"),
+        ("Question 1", "Question 2"),
+        ("Step 1 of 3", "Step 2 of 3"),
+        ("Growth: 5 %", "Growth: 6 %"),
+        ("-3", "-2"),
+    ],
+)
+@pytest.mark.parametrize("y", [60, 740])
+def test_margin_values_that_grow_with_the_pages_are_kept(
+    tmp_path: Path, texts: tuple[str, str], y: float
+) -> None:
+    source = _convert(tmp_path, *([(60, 400, "Text", 11), (60, y, t, 11)] for t in texts)).source
+    for text in set(texts):
+        assert source.count(text) == texts.count(text)
+
+
+def test_consecutive_values_apart_from_their_label_are_kept(tmp_path: Path) -> None:
+    pages = (
+        [(60, 60, "Invoice number", 11), (450, 60, str(number), 11), (60, 400, "Text", 11)]
+        for number in (1001, 1002, 1003)
+    )
+    source = _convert(tmp_path, *pages).source
+    assert all(str(number) in source for number in (1001, 1002, 1003))
+
+
+@pytest.mark.parametrize(
+    "footer",
+    [
+        "Page {n}",
+        "Page {n} of 3",
+        "{n} / 3",
+        "{n}",
+        "- {n} -",
+        "Seite {n} von 3",
+        "Report 2024 | p. {n}",
+        "ACME {n}/3",
+    ],
+)
+def test_page_numbers_are_page_furniture(tmp_path: Path, footer: str) -> None:
+    pages = ([(60, 400, "Text", 11), (60, 780, footer.format(n=n), 9)] for n in (1, 2, 3))
+    assert _convert(tmp_path, *pages).source.replace("{.page-break}\n***\n\n", "") == (
+        "Text\n\nText\n\nText\n"
+    )
+
+
+def test_running_head_with_a_page_number_at_the_line_end_is_page_furniture(tmp_path: Path) -> None:
+    pages = (
+        [(60, 40, "ACME report", 9), (530, 40, str(n), 9), (60, 400, "Text", 11)] for n in (1, 2, 3)
+    )
+    assert "ACME" not in _convert(tmp_path, *pages).source
+
+
+def test_equal_text_at_different_heights_is_kept(tmp_path: Path) -> None:
+    pages = ([(60, y, "Approved", 11), (60, 400, "Text", 11)] for y in (50, 80))
+    assert _convert(tmp_path, *pages).source.count("Approved") == 2
+
+
+def test_table_header_in_the_top_margin_is_kept(tmp_path: Path) -> None:
+    pages = (
+        [
+            (x, 72 + 18 * index, text, 11)
+            for index, row in enumerate([("Item", "Price"), (a, "1"), (b, "2"), (c, "3")])
+            for x, text in zip((60, 210), row, strict=True)
+        ]
+        for a, b, c in (("Apple", "Pear", "Plum"), ("Fig", "Lime", "Kiwi"))
+    )
+    source = _convert(tmp_path, *pages).source
+    assert source.startswith("|= Item |= Price |\n| Apple | 1 |\n")
+    assert source.count("Item") == 1
+
+
 def test_tables_with_different_captions_stay_separate(tmp_path: Path) -> None:
     result = _convert(
         tmp_path,

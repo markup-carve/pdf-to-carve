@@ -115,7 +115,7 @@ BLOCK_CASES: dict[str, tuple[dict[str, object], tuple[str, ...]]] = {
             "title": [_text("Heads up")],
             "content": [_text("Body")],
         },
-        ('class="admonition note"', "<strong>Heads up</strong>"),
+        ('class="admonition note"', 'aria-labelledby="adm-1"', ">Heads up</p>"),
     ),
     "thematic_break": ({"type": "thematic_break"}, ("<hr>",)),
     "page_break": ({"type": "page_break"}, ('<hr class="page-break">',)),

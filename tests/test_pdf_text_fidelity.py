@@ -252,6 +252,15 @@ def test_number_at_the_end_of_a_margin_line(
     assert (left in _convert(tmp_path, *pages).source) is kept
 
 
+@pytest.mark.parametrize(("pages", "kept"), [(2, True), (3, False)])
+def test_page_number_before_a_distant_cad_title(tmp_path: Path, pages: int, kept: bool) -> None:
+    rows = (
+        [(60, 40, str(n), 9), (450, 40, "CAD User Guide", 9), (60, 400, "Text", 11)]
+        for n in range(1, pages + 1)
+    )
+    assert ("CAD" in _convert(tmp_path, *rows).source) is kept
+
+
 _HEADER = ("Item", "Price")
 
 

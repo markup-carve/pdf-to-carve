@@ -184,6 +184,10 @@ def _grid(
         ("Pages: {n} USD net", (5, 6), True),
         ("Print rates | Page: {n} USD net", (5, 6), True),
         ("Price per page: {n} CAD net", (5, 6), True),
+        ("Pages: {n} CAD net", (5, 6), True),
+        ("Print rates | Page: {n} (CAD, net)", (5, 6), True),
+        ("Page {n} (CAD) incl. tax", (5, 6), True),
+        ("Page {n} / 50 CAD net", (1, 2), True),
         ("Page {n} CAD", (5, 6), True),
         ("{n} CAD net", (5, 6), True),
         ("Page {n} EUR", (5, 6), True),
@@ -214,6 +218,9 @@ def _grid(
         ("Page {n} CAD User Guide", (11, 12), False),
         ("ACME | Page {n} (CAD User Guide)", (1, 2), False),
         ("Confidential", (1, 2), False),
+        # Known limits: these amounts look like a page number before a title, or like a footer.
+        ("Page {n} CAD net", (5, 6), False),
+        ("Total: {n}", (120, 120), False),
     ],
 )
 def test_margin_line_is_kept_unless_it_repeats_or_counts_pages(

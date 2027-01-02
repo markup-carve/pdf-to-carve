@@ -653,7 +653,8 @@ _MONEY = re.compile(
 )
 # The one currency code that also starts titles: "Page 3 (CAD User Guide)".
 _PAGE_BEFORE_CAD = re.compile(
-    rf"(?:^|[|\u00b7\u2022]\s*)(?:{_LABEL})?(\d+)(?:{_TOTAL}\d+)?(?=\s*\(?\s*cad\b\W*\w)"
+    rf"(?:^|[|\u00b7\u2022]\s*)(?!pages)({_LABEL})?(\d+)(?:{_TOTAL}(\d+))?"
+    r"(?=\s*\(?\s*cad(?:/\w+)?\s+[^\W\d])"
 )
 
 
@@ -719,11 +720,11 @@ def _furniture_keys(
         page = _PAGE_BEFORE_CAD.search(text)
         if (
             not page
-            or page.span(1) not in spans
-            or _MONEY.search(text[: page.start(1)] + "#" + text[page.end() :])
+            or (int(page[3]) != page_count if page[3] else not page[1])
+            or _MONEY.search(text[: page.start(2)] + "#" + text[page.end() :])
         ):
             return {}
-        spans = {page.span(1): 2}
+        spans = {page.span(2): 2}
         keys = {}
     heading_sized = max(item["size"] for item in row) >= body_size * 1.3
     if heading_sized and not re.fullmatch(r"\W*(?:page\s+)?\d+(?:\s*(?:of|/)\s*\d+)?\W*", text):

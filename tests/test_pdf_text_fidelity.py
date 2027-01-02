@@ -207,6 +207,8 @@ def test_consecutive_values_apart_from_their_label_are_kept(tmp_path: Path) -> N
         "Report 2024 | p. {n}",
         "ACME {n}/3",
         "CAD User Guide | Page {n}",
+        "Page {n} (CAD User Guide)",
+        "Page {n} CAD User Guide",
     ],
 )
 def test_page_numbers_are_page_furniture(tmp_path: Path, footer: str) -> None:
@@ -272,28 +274,82 @@ def test_table_header_above_lowercase_rows_is_kept(tmp_path: Path) -> None:
     assert _convert(tmp_path, *pages).source.startswith("|= Item |= Status |\n| grape | open |\n")
 
 
+@pytest.mark.parametrize("right", ["Page {n}", "Confidential"])
 @pytest.mark.parametrize(
-    ("right", "head", "top", "step"),
-    [
-        ("Page {n}", 75, 106, 18),
-        ("Page {n}", 82, 106, 18),
-        ("Confidential", 75, 106, 18),
-        ("Confidential", 75, 108, 26),
-    ],
+    ("head", "header", "first", "step"),
+    [(75, 106, 18, 18), (82, 106, 18, 18), (75, 108, 26, 26), (80, 106, 14, 20), (40, 106, 18, 18)],
 )
 def test_running_head_above_an_aligned_table_is_page_furniture(
-    tmp_path: Path, right: str, head: float, top: float, step: float
+    tmp_path: Path, right: str, head: float, header: float, first: float, step: float
 ) -> None:
     pages = (
         _grid(head, ("ACME report", right.format(n=n)))
-        + _grid(
-            top, ("Item", "Price"), *((f"{name}{row}", str(row)) for row in range(5)), step=step
-        )
+        + _grid(header, ("Item", "Price"))
+        + _grid(header + first, *((f"{name}{row}", str(row)) for row in range(5)), step=step)
         for n, name in ((1, "Fruit"), (2, "Veg"))
     )
     source = _convert(tmp_path, *pages).source
     assert source.startswith("|= Item |= Price |\n")
     assert "ACME" not in source
+
+
+@pytest.mark.parametrize("table_page", [0, 1, 2])
+def test_running_head_above_prose_and_a_table_is_page_furniture(
+    tmp_path: Path, table_page: int
+) -> None:
+    head = _grid(60, ("ACME report", "Confidential"))
+    prose: list[Text] = [(60, 84, "A line of prose that runs across both columns of it", 11)]
+    table = _grid(84, ("Item", "Price"), *((f"Fruit{row}", str(row)) for row in range(5)))
+    pages = [head + (table if page == table_page else prose) for page in range(3)]
+    assert "ACME" not in _convert(tmp_path, *pages).source
+
+
+@pytest.mark.parametrize(
+    "second",
+    [
+        [],
+        [
+            (60, 90, "Vegetables and other fresh goods", 11),
+            *_grid(108, ("Leek", "1"), ("Kale", "2")),
+        ],
+    ],
+)
+def test_table_header_above_no_row_on_one_page_is_kept(tmp_path: Path, second: list[Text]) -> None:
+    header = _grid(72, ("Item", "Price"))
+    first = _grid(90, *((f"Fruit{row}", str(row)) for row in range(5)))
+    source = _convert(tmp_path, header + first, header + second).source
+    assert source.startswith("|= Item |= Price |\n| Fruit0 | 0 |\n")
+
+
+@pytest.mark.parametrize("step", [18, 28, 40])
+@pytest.mark.parametrize("last", [1, 5])
+def test_table_header_is_kept_at_any_row_spacing(tmp_path: Path, step: float, last: int) -> None:
+    pages = (
+        _grid(72, ("Item", "Price"), *((f"{name}{n}", str(n)) for n in range(count)), step=step)
+        for name, count in (("Fruit", 5), ("Veg", last))
+    )
+    source = _convert(tmp_path, *pages).source
+    assert source.startswith("|= Item |= Price |\n| Fruit0 | 0 |\n")
+    assert "Veg0" in source
+
+
+def test_table_header_set_off_from_its_rows_is_kept(tmp_path: Path) -> None:
+    pages = (
+        _grid(72, ("Item", "Price")) + _grid(98, *((f"{name}{n}", str(n)) for n in range(5)))
+        for name in ("Fruit", "Veg")
+    )
+    assert _convert(tmp_path, *pages).source.startswith("|= Item |= Price |\n| Fruit0 | 0 |\n")
+
+
+def test_letterhead_in_columns_is_page_furniture(tmp_path: Path) -> None:
+    pages = (
+        [
+            *_grid(30, ("ACME Ltd", "Phone 555"), ("1 Main St", "Fax 556"), ("Town", f"Page {n}")),
+            (60, 300, "Text", 11),
+        ]
+        for n in (1, 2)
+    )
+    assert _convert(tmp_path, *pages).source == "Text\n\n{.page-break}\n***\n\nText\n"
 
 
 def test_table_header_in_the_top_margin_is_kept(tmp_path: Path) -> None:

@@ -11,10 +11,11 @@ import os
 import re
 import statistics
 from bisect import bisect_left
-from collections.abc import Iterator
+from collections import Counter
+from collections.abc import Iterable, Iterator
 from itertools import pairwise
 from pathlib import Path
-from typing import Any
+from typing import Any, NamedTuple
 
 import pypdfium2 as pdfium
 
@@ -650,7 +651,7 @@ _CURRENCY = (
     r"|\b(?:usd|eur|gbp|chf|jpy|cny|inr|cad|aud|nzd|sek|nok|dkk|pln|czk|huf|brl)\b)"
 )
 _MONEY = re.compile(
-    rf"{_CURRENCY}\s*:?\s*[-+]?\s*\(?\s*[-+]?\d|\d(?:[.,]-)?\s*\)?\s*\(?{_CURRENCY}"
+    rf"{_CURRENCY}\s*:?\s*[-+]?\s*\(?\s*[-+]?\d|\d(?:[.,]-)?\s*\)?\s*(?:{_CURRENCY}|\(\s*{_CURRENCY}\s*\))"
 )
 
 
@@ -712,7 +713,12 @@ def _furniture_keys(
     if margin is None or not parts:
         return {}
     text = " ".join(part for part, _ in parts)
-    if _MONEY.search(text):
+    spans = _page_number_spans(parts, text, page_size[0], page_count)
+    unnumbered = text
+    for (start, end), minimum in spans.items():
+        if minimum == 2:
+            unnumbered = unnumbered[:start] + "#" * (end - start) + unnumbered[end:]
+    if _MONEY.search(unnumbered):
         return {}
     region = margin[0]
     keys = {f"{region}:{text}": 2}
@@ -720,27 +726,73 @@ def _furniture_keys(
     if heading_sized and not re.fullmatch(r"\W*(?:page\s+)?\d+(?:\s*(?:of|/)\s*\d+)?\W*", text):
         return keys
     # A page number keeps its distance to the page it stands on; other numbers do not.
-    for (start, end), minimum in _page_number_spans(parts, text, page_size[0], page_count).items():
+    for (start, end), minimum in spans.items():
         offset = int(text[start:end]) - page_index
         keys[f"{region}:{text[:start]}<page{offset:+d}>{text[end:]}"] = minimum
     return keys
 
 
-def _heads_body_table(
-    rows: list[list[dict[str, Any]]], index: int, page_height: float, body_size: float
-) -> bool:
-    """Whether the row is the header of a table that reaches below the page margin."""
-    table = rows[index : index + _is_simple_table(rows, index, body_size)]
-    if all(_margin(row, page_height) is not None for row in table):
+class _Below(NamedTuple):
+    """What stands under a row in the top margin."""
+
+    table: bool
+    """Whether the row starts a table."""
+    distances: list[float]
+    """To the next row, and from there to the one after it; empty if the next row fits no column."""
+    inside: bool
+    """Whether the table ends in the margin."""
+    texts: frozenset[str]
+
+
+def _fits_columns(row: list[dict[str, Any]], header: list[dict[str, Any]], slack: float) -> bool:
+    lefts = [item["bbox"][0] for item in header]
+    for item in row:
+        left, _, right, _ = item["bbox"]
+        column = min(range(len(lefts)), key=lambda index: abs(lefts[index] - left))
+        if abs(lefts[column] - left) > slack or right > min(
+            (other for other in lefts if other > lefts[column]), default=math.inf
+        ):
+            return False
+    return True
+
+
+def _below(
+    rows: list[list[dict[str, Any]]],
+    index: int,
+    page_height: float,
+    body_size: float,
+    texts: Iterable[str],
+) -> _Below:
+    row, following = rows[index], rows[index + 1 : index + 3]
+    height = _is_simple_table(rows, index, body_size)
+    distances: list[float] = []
+    if following and len(row) > 1 and _fits_columns(following[0], row, body_size * 2.5):
+        tops = [min(item["bbox"][1] for item in line) for line in (row, *following)]
+        distances = [below - above for above, below in pairwise(tops)]
+    inside = all(_margin(line, page_height) for line in rows[index : index + max(height, 2)])
+    return _Below(height > 0, distances, inside, frozenset(texts))
+
+
+def _is_table_header(found: list[_Below], body_size: float) -> bool:
+    """Tell the repeated header of a table from a running head above one.
+
+    A running head stands further from the rows below than they do from each other.
+    Where the row below repeats as well, that row is the header, so less tells them apart.
+    """
+    fitting = [below for below in found if below.distances]
+    # A section row or the end of the table may follow the header on some pages.
+    if len(fitting) * 2 < len(found) or not any(below.table for below in fitting):
         return False
-    gap = min(item["bbox"][1] for item in table[1]) - max(item["bbox"][3] for item in table[0])
-    centers = [
-        (min(item["bbox"][1] for item in row) + max(item["bbox"][3] for item in row)) / 2
-        for row in table
-    ]
-    header, *body = (below - above for above, below in pairwise(centers))
-    # A running head stands further from the table than its rows from each other.
-    return gap <= body_size * 1.8 and header <= statistics.median(body) * 1.4
+    counts = Counter(text for below in found for text in below.texts)
+    # The last page may hold a single row, which has no distance to another one.
+    usual = max(below.distances[1] for below in fitting if below.table)
+    for below in fitting:
+        repeats = any(counts[text] > 1 for text in below.texts)
+        next_distance = below.distances[1] if len(below.distances) > 1 else usual
+        extra = below.distances[0] - next_distance
+        if extra > body_size * (0.5 if repeats else 1) or (repeats and below.inside):
+            return False
+    return True
 
 
 def _repeated_furniture(
@@ -752,19 +804,32 @@ def _repeated_furniture(
     """Return the ids of the margin rows that repeat at the same place on several pages."""
     places: dict[str, list[tuple[float, int, int]]] = {}
     minimums: dict[str, int] = {}
+    literal: set[str] = set()
+
+    def keys_of(page_index: int, row: list[dict[str, Any]]) -> dict[str, int]:
+        return _furniture_keys(row, page_sizes[page_index], body_size, page_index, page_count)
+
     for page_index, rows in enumerate(rows_by_page):
-        size = page_sizes[page_index]
         for index, row in enumerate(rows):
-            keys = _furniture_keys(row, size, body_size, page_index, page_count)
-            margin = _margin(row, size[1])
+            margin = _margin(row, page_sizes[page_index][1])
+            keys = keys_of(page_index, row)
             if not keys or margin is None:
                 continue
-            if _heads_body_table(rows, index, size[1], body_size):
-                # The first key, the text as it stands, may also be a repeated table header.
-                keys = dict(list(keys.items())[1:])
+            if margin[0] == "top" and len(row) > 1:
+                literal.add(next(iter(keys)))
             for key, minimum in keys.items():
-                places.setdefault(key, []).append((margin[1], page_index, id(row)))
+                places.setdefault(key, []).append((margin[1], page_index, index))
                 minimums[key] = minimum
+
+    def below(page_index: int, index: int) -> _Below:
+        rows = rows_by_page[page_index]
+        texts: Iterable[str] = ()
+        if index + 1 < len(rows):
+            following = rows[index + 1]
+            plain = " ".join(item["text"].strip() for item in following).casefold()
+            texts = {plain, *keys_of(page_index, following)}
+        return _below(rows, index, page_sizes[page_index][1], body_size, texts)
+
     furniture: set[int] = set()
     for key, found in places.items():
         found.sort()
@@ -773,8 +838,11 @@ def _repeated_furniture(
             if place is not None and (not group or place[0] - group[-1][0] <= body_size * 0.3):
                 group.append(place)
                 continue
-            if len({page for _, page, _ in group}) >= minimums[key]:
-                furniture.update(row for _, _, row in group)
+            if len({page for _, page, _ in group}) >= minimums[key] and not (
+                key in literal
+                and _is_table_header([below(page, index) for _, page, index in group], body_size)
+            ):
+                furniture.update(id(rows_by_page[page][index]) for _, page, index in group)
             group = [place] if place is not None else []
     return furniture
 
